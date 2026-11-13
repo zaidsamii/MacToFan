@@ -1,0 +1,48 @@
+# Installed packages and dependencies
+node_modules/
+jspm_packages/
+bower_components/
+.pnpm-store/
+
+# Built applications and packaged output
+dist/
+only_app/
+clone_app/
+out/
+build/
+release/
+*.asar
+*.exe
+*.msi
+*.msix
+*.appx
+*.nupkg
+
+# Study material and automated checks (kept local, never committed)
+study/
+checks/
+Final_Test/
+
+# Keys, certificates and personal logs
+*.key
+*.pem
+*.pfx
+*.p12
+*.cer
+*.crt
+*.log
+logs/
+*.trace
+.env
+.env.*
+secrets/
+*.secret
+
+# Editor and OS junk
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+*.tmp
+*.bak
