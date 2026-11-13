@@ -1,0 +1,22 @@
+{
+  "name": "mactofan",
+  "productName": "MacToFan",
+  "version": "0.0.1",
+  "description": "Our own fan and temperature monitor and fan controller for Intel Macs running Windows.",
+  "main": "main.js",
+  "private": true,
+  "license": "UNLICENSED",
+  "author": "MacToFan",
+  "scripts": {
+    "start": "electron .",
+    "sim": "electron . --simulate",
+    "test": "node --test tests/*.test.js"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "rcedit": "^5.0.2"
+  },
+  "allowScripts": {
+    "electron@45.5.0": true
+  }
+}
