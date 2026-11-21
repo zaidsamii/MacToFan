@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+  <title>MacToFan</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app window" aria-label="MacToFan">
+    <header class="titlebar">
+      <h1>MacToFan</h1>
+      <button id="btnTitleMinimize" class="title-action" type="button" aria-label="Minimize window">-</button>
+      <button id="btnTitleClose" class="title-action" type="button" aria-label="Close window">x</button>
+    </header>
+
+    <div id="notice" class="notice" hidden></div>
+
+    <div class="panes">
+      <section class="pane pane-fans">
+        <table class="grid fan-grid">
+          <thead>
+            <tr>
+              <th class="col-fan">Fan</th>
+              <th class="col-rpm">Min / Current / Max RPM</th>
+              <th class="col-control">Control</th>
+            </tr>
+          </thead>
+          <tbody id="fanRows"></tbody>
+        </table>
+        <div id="fanEmpty" class="empty" hidden>No fans were found on this computer.</div>
+      </section>
+
+      <div class="splitter" role="separator" aria-orientation="vertical"></div>
+
+      <section class="pane pane-sensors">
+        <table class="grid sensor-grid">
+          <thead>
+            <tr>
+              <th class="col-sensor">Sensor</th>
+              <th class="col-value" id="sensorValueHeader">Value &deg;C</th>
+            </tr>
+          </thead>
+          <tbody id="sensorRows"></tbody>
+        </table>
+        <div id="sensorEmpty" class="empty" hidden>No temperature sensors answered.</div>
+      </section>
+    </div>
+  </div>
+
+  <dialog id="fanDialog" class="dialog fan-dialog">
+    <form method="dialog" class="dialog-body" id="fanForm" novalidate>
+      <h2>Fan control</h2>
+      <p id="dialogFan"></p>
+      <div>
+        <label><input type="radio" name="fanMode" value="auto" id="modeAuto"> Automatic</label>
+        <label><input type="radio" name="fanMode" value="custom" id="modeCustom"> Custom</label>
+      </div>
+      <div id="constantFields">
+        <input id="rpmInput" type="number" step="1">
+        <input id="rpmSlider" type="range" step="1">
+      </div>
+      <p class="dialog-error" id="dialogError" hidden></p>
+      <div class="dialog-buttons">
+        <button type="button" id="dialogCancel" class="button">Cancel</button>
+        <button type="submit" id="dialogOk" class="button primary">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
