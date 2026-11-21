@@ -1,5 +1,12 @@
 'use strict';
 
+const { heldMaxRpm } = require('./safety');
+
+// Presets are a stored control choice for every fan. The two built-in presets
+// are made here, never stored, so they can never be renamed or deleted by
+// accident. A user preset keeps the control of each fan at the moment it was
+// saved.
+
 const BUILTINS = [
   { id: 'auto', name: 'Default Mac', builtin: true },
   { id: 'automatic', name: 'Automatic', builtin: true },
@@ -10,10 +17,11 @@ const MODES = ['auto', 'constant', 'sensor'];
 const MAX_NAME = 40;
 
 function cleanName(value) {
-  return String(value == null ? '' : value)
+  const text = String(value == null ? '' : value)
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, MAX_NAME);
+  return text;
 }
 
 function isBuiltinId(id) {
@@ -34,6 +42,7 @@ function normalizeFan(fan) {
   };
 }
 
+// The control of every fan, in the shape a preset stores.
 function capture(snapshot) {
   const fans = (snapshot && snapshot.fans) || [];
   return fans.map(normalizeFan);
@@ -55,6 +64,9 @@ function sameControls(a, b) {
   return a.every((fan, position) => sameFan(fan, b[position]));
 }
 
+// What a preset means for the fans that are on this machine right now. The
+// built-in presets are worked out from the fan ranges, so they stay right on
+// any model.
 function planFor(preset, snapshot) {
   const fans = (snapshot && snapshot.fans) || [];
   if (preset.id === 'auto' || preset.id === 'automatic') {
@@ -64,7 +76,7 @@ function planFor(preset, snapshot) {
     return fans.map((fan) => ({
       index: fan.index,
       mode: 'constant',
-      rpm: fan.max,
+      rpm: heldMaxRpm(fan) ?? fan.max,
       sensor: null,
       start: null,
       maxTemp: null,
