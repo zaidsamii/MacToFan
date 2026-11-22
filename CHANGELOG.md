@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-11-22
+
+### Added
+- Electron main process, `preload.js` context bridge, and split-pane renderer UI.
+- Fan control dialog for Automatic and Constant RPM modes.
+- Settings persistence (`src/store.js`) and preset model helpers (`src/presets.js`).
+- Programmatic PNG icon renderer (`src/icon.js`).
+
+### Fixed
+- Clamp held custom and full-blast fan targets below `fan.max` by 25 RPM so firmware Auto is not triggered.
+
 ## [0.1.0] - 2026-11-17
 
 ### Added

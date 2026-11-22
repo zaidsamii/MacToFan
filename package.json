@@ -1,7 +1,7 @@
 {
   "name": "mactofan",
   "productName": "MacToFan",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Our own fan and temperature monitor and fan controller for Intel Macs running Windows.",
   "main": "main.js",
   "private": true,
