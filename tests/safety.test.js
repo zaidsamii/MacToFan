@@ -7,6 +7,8 @@ const {
   checkTarget,
   curveSpeed,
   sensorUsable,
+  heldMaxRpm,
+  FULL_SPEED_MARGIN_RPM,
 } = require('../src/safety');
 
 const sampleFan = { min: 2000, max: 6000 };
@@ -53,4 +55,9 @@ test('sensorUsable filters plausible laptop temperatures', () => {
   assert.equal(sensorUsable(-25), false);
   assert.equal(sensorUsable(140), false);
   assert.equal(sensorUsable(Infinity), false);
+});
+
+test('heldMaxRpm stays below fan.max by FULL_SPEED_MARGIN_RPM', () => {
+  assert.equal(heldMaxRpm(sampleFan), 6000 - FULL_SPEED_MARGIN_RPM);
+  assert.equal(heldMaxRpm({ min: 2000, max: 2010 }), null);
 });
