@@ -8,6 +8,7 @@ const { Engine } = require('./src/engine');
 const { HardwareLink } = require('./src/smc/hardware-link');
 const { SimulatorLink } = require('./src/smc/simulator-link');
 const { drawIcon } = require('./src/icon');
+const presets = require('./src/presets');
 const store = require('./src/store');
 
 const args = process.argv.slice(1);
@@ -21,6 +22,7 @@ let mainWindow = null;
 let tray = null;
 let engine = null;
 let settings = store.load();
+let lastCustomControls = Array.isArray(settings.custom) && settings.custom.length > 0 ? settings.custom : null;
 let quitting = false;
 
 app.disableHardwareAcceleration();
@@ -91,6 +93,11 @@ function createWindow() {
   return win;
 }
 
+function createEngine() {
+  const link = SIMULATE ? new SimulatorLink() : new HardwareLink();
+  return new Engine({ link, pollMs: 1000, logger: log });
+}
+
 function showWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
@@ -99,50 +106,248 @@ function showWindow() {
 }
 
 function buildTrayMenu() {
+  const state = computePresetState();
   const snapshot = engine ? engine.snapshot() : { fans: [] };
   const fanItems = snapshot.fans.map((fan) => ({
     label: `${fan.name}: ${fan.actual ?? '—'} RPM`,
     enabled: false,
   }));
+  const presetItems = state.presets.map((preset) => ({
+    label: preset.name,
+    type: 'radio',
+    checked: preset.id === state.activeId,
+    click: () => applyPresetById(preset.id).catch((err) => log(`tray preset failed: ${err.message}`)),
+  }));
   return Menu.buildFromTemplate([
     { label: 'Show MacToFan', click: showWindow },
-    ...(fanItems.length ? [{ type: 'separator' }, ...fanItems] : []),
+    ...(fanItems.length ? [{ type: 'separator' }, { label: 'Available fans:', enabled: false }, ...fanItems] : []),
+    { type: 'separator' },
+    { label: 'Fan presets:', enabled: false },
+    ...presetItems,
     { type: 'separator' },
     { label: 'Quit', click: () => shutdown('tray menu') },
   ]);
+}
+
+function refreshTray() {
+  if (!tray || tray.isDestroyed()) return;
+  tray.setToolTip('MacToFan');
+  tray.setContextMenu(buildTrayMenu());
 }
 
 function createTray() {
   const image = nativeImage.createFromBuffer(drawIcon(16, 'colour'));
   if (!image) return;
   tray = new Tray(image);
-  tray.setToolTip('MacToFan');
   tray.on('click', showWindow);
   tray.on('right-click', () => {
     if (tray && !tray.isDestroyed()) tray.setContextMenu(buildTrayMenu());
   });
-  tray.setContextMenu(buildTrayMenu());
+  refreshTray();
 }
 
-function createEngine() {
-  const link = SIMULATE ? new SimulatorLink() : new HardwareLink();
-  return new Engine({ link, pollMs: 1000, logger: log });
+function publicSettings() {
+  return {
+    general: { ...store.DEFAULTS.general, ...(settings.general || {}) },
+    tray: { ...store.DEFAULTS.tray, ...(settings.tray || {}) },
+    sensors: { ...store.DEFAULTS.sensors, ...(settings.sensors || {}) },
+    version: app.getVersion(),
+  };
+}
+
+function broadcastSettings() {
+  const payload = publicSettings();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('settings:update', payload);
+  }
+  return payload;
+}
+
+function applySettingsPatch(patch) {
+  for (const group of ['general', 'tray', 'sensors']) {
+    if (!patch || typeof patch[group] !== 'object' || patch[group] === null) continue;
+    const nextGroup = { ...store.DEFAULTS[group], ...(settings[group] || {}) };
+    for (const key of Object.keys(store.DEFAULTS[group])) {
+      if (Object.prototype.hasOwnProperty.call(patch[group], key)) {
+        nextGroup[key] = patch[group][key];
+      }
+    }
+    settings[group] = nextGroup;
+  }
+  saveSettings();
+  refreshTray();
+  return broadcastSettings();
+}
+
+let lastPresetJson = '';
+
+function userPresets() {
+  return Array.isArray(settings.presets) ? settings.presets : [];
+}
+
+function presetList() {
+  return [
+    ...presets.BUILTINS.map((preset) => ({ id: preset.id, name: preset.name, builtin: true })),
+    ...userPresets().map((preset) => ({ id: preset.id, name: preset.name, builtin: false })),
+  ];
+}
+
+function findPreset(id) {
+  const builtin = presets.BUILTINS.find((preset) => preset.id === id);
+  if (builtin) return builtin;
+  return userPresets().find((preset) => preset.id === id) || null;
+}
+
+function currentControls() {
+  return engine ? presets.capture(engine.snapshot()) : [];
+}
+
+function computePresetState() {
+  const activeId = settings.activePresetId || 'auto';
+  const preset = findPreset(activeId);
+  const snapshot = engine ? engine.snapshot() : { fans: [] };
+  const dirty = preset ? !presets.matches(preset, currentControls(), snapshot) : true;
+  return {
+    presets: presetList(),
+    activeId: preset ? preset.id : 'custom',
+    activeName: preset ? preset.name : 'Custom',
+    dirty,
+  };
+}
+
+function saveSettings() {
+  try {
+    store.save(settings);
+  } catch (err) {
+    log(`settings could not be saved: ${err.message}`);
+  }
+}
+
+function sendPresets(state) {
+  const next = state || computePresetState();
+  lastPresetJson = JSON.stringify(next);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('presets:update', next);
+  }
+  refreshTray();
+  return next;
+}
+
+function maybeSendPresets() {
+  const next = computePresetState();
+  if (JSON.stringify(next) !== lastPresetJson) sendPresets(next);
+}
+
+function persistPresets() {
+  const state = computePresetState();
+  settings.presets = userPresets();
+  const controls = state.dirty ? currentControls() : null;
+  if (controls && controls.length > 0) lastCustomControls = controls;
+  settings.custom = controls;
+  saveSettings();
+  return sendPresets(state);
+}
+
+async function applyControls(plan) {
+  const notes = [];
+  for (const item of plan) {
+    let result;
+    if (item.mode === 'constant') result = await engine.setConstant(item.index, item.rpm);
+    else if (item.mode === 'sensor') result = await engine.setSensorMode(item.index, item.sensor, item.start, item.maxTemp);
+    else result = await engine.setAuto(item.index);
+    if (!result || !result.ok) notes.push(result && result.error ? result.error : `fan ${item.index} refused the change`);
+  }
+  return notes;
+}
+
+async function applyPresetById(id) {
+  if (id === 'custom') {
+    if (!engine || engine.fans.length === 0) return { ok: false, error: 'There is no fan to control.' };
+    const notes = lastCustomControls ? await applyControls(lastCustomControls) : [];
+    settings.activePresetId = 'custom';
+    persistPresets();
+    return { ok: notes.length === 0, notes, state: computePresetState() };
+  }
+  const preset = findPreset(id);
+  if (!preset) return { ok: false, error: 'That preset does not exist.' };
+  if (!engine || engine.fans.length === 0) return { ok: false, error: 'There is no fan to control.' };
+  const notes = await applyControls(presets.planFor(preset, engine.snapshot()));
+  if (notes.length === 0) settings.activePresetId = preset.id;
+  persistPresets();
+  return { ok: notes.length === 0, notes, state: computePresetState() };
+}
+
+async function saveActivePreset() {
+  const preset = findPreset(settings.activePresetId || 'auto');
+  if (!preset) return { ok: false, needName: true, error: 'Choose a name for this preset.' };
+  if (preset.builtin) return { ok: false, needName: true, error: `"${preset.name}" is built in and cannot be changed.` };
+  preset.fans = currentControls();
+  persistPresets();
+  return { ok: true, state: computePresetState() };
+}
+
+async function savePresetAs(name) {
+  const clean = presets.cleanName(name);
+  if (!clean) return { ok: false, error: 'Enter a preset name.' };
+  if (presets.nameTaken(presetList(), clean)) return { ok: false, error: `There is already a preset called "${clean}".` };
+  const preset = presets.makePreset(clean, currentControls());
+  settings.presets = [...userPresets(), preset];
+  settings.activePresetId = preset.id;
+  persistPresets();
+  return { ok: true, state: computePresetState() };
+}
+
+async function renamePreset(id, name) {
+  const preset = userPresets().find((item) => item.id === id);
+  if (!preset) return { ok: false, error: 'Only a preset you made can be renamed.' };
+  const clean = presets.cleanName(name);
+  if (!clean) return { ok: false, error: 'Enter a preset name.' };
+  if (presets.nameTaken(presetList(), clean, id)) return { ok: false, error: `There is already a preset called "${clean}".` };
+  preset.name = clean;
+  persistPresets();
+  return { ok: true, state: computePresetState() };
+}
+
+async function deletePreset(id) {
+  const preset = userPresets().find((item) => item.id === id);
+  if (!preset) return { ok: false, error: 'Only a preset you made can be deleted.' };
+  settings.presets = userPresets().filter((item) => item.id !== id);
+  if (settings.activePresetId === id) {
+    const result = await applyPresetById('auto');
+    return { ok: true, state: result.state, notes: result.notes };
+  }
+  persistPresets();
+  return { ok: true, state: computePresetState() };
 }
 
 function registerIpc() {
   ipcMain.handle('engine:snapshot', () => (engine ? engine.snapshot() : null));
-  ipcMain.handle('engine:auto', (_event, index) => engine.setAuto(index));
-  ipcMain.handle('engine:constant', (_event, index, rpm) => engine.setConstant(index, rpm));
-  ipcMain.handle('engine:sensor', (_event, index, key, start, maxTemp) =>
-    engine.setSensorMode(index, key, start, maxTemp)
-  );
+  ipcMain.handle('engine:auto', async (_event, index) => {
+    const result = await engine.setAuto(index);
+    persistPresets();
+    return result;
+  });
+  ipcMain.handle('engine:constant', async (_event, index, rpm) => {
+    const result = await engine.setConstant(index, rpm);
+    persistPresets();
+    return result;
+  });
+  ipcMain.handle('engine:sensor', async (_event, index, key, start, maxTemp) => {
+    const result = await engine.setSensorMode(index, key, start, maxTemp);
+    persistPresets();
+    return result;
+  });
+  ipcMain.handle('presets:state', () => computePresetState());
+  ipcMain.handle('presets:apply', (_event, id) => applyPresetById(id));
+  ipcMain.handle('presets:save', () => saveActivePreset());
+  ipcMain.handle('presets:save-as', (_event, name) => savePresetAs(name));
+  ipcMain.handle('presets:rename', (_event, id, name) => renamePreset(id, name));
+  ipcMain.handle('presets:delete', (_event, id) => deletePreset(id));
+  ipcMain.handle('presets:discard', () => applyPresetById(settings.activePresetId || 'auto'));
   ipcMain.handle('window:minimize', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (tray && !tray.isDestroyed() && settings.tray && settings.tray.minimizeToTray) {
-      mainWindow.hide();
-    } else {
-      mainWindow.minimize();
-    }
+    if (tray && !tray.isDestroyed() && settings.tray && settings.tray.minimizeToTray) mainWindow.hide();
+    else mainWindow.minimize();
   });
   ipcMain.handle('window:close', () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
@@ -153,6 +358,9 @@ function registerIpc() {
     mode: engine ? engine.mode : 'starting',
     simulate: SIMULATE,
   }));
+  ipcMain.handle('app:settings-path', () => store.settingsPath());
+  ipcMain.handle('settings:get', () => publicSettings());
+  ipcMain.handle('settings:update', (_event, patch) => applySettingsPatch(patch));
 }
 
 async function startEngine() {
@@ -177,11 +385,9 @@ async function startEngine() {
     engine.ready = true;
     engine.notice = `The fan chip could not be opened (${reason}). Monitoring only; no fan or sensor data is available.`;
   }
-
   engine.on('update', (snapshot) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('engine:update', snapshot);
-    }
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('engine:update', snapshot);
+    maybeSendPresets();
   });
 }
 
