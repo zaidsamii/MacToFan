@@ -8,12 +8,94 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <!-- Official Lucide icon geometry. License: ISC, lucide.dev/license -->
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" class="svg-defs">
+    <defs>
+      <symbol id="icon-fan" viewBox="0 0 24 24">
+        <path d="M10.827 16.379a6.082 6.082 0 0 1-8.618-7.002l5.412 1.45a6.082 6.082 0 0 1 7.002-8.618l-1.45 5.412a6.082 6.082 0 0 1 8.618 7.002l-5.412-1.45a6.082 6.082 0 0 1-7.002 8.618z" />
+        <path d="M12 12v.01" />
+      </symbol>
+      <symbol id="icon-cpu" viewBox="0 0 24 24">
+        <path d="M12 20v2M12 2v2M17 20v2M17 2v2M2 12h2M2 17h2M2 7h2M20 12h2M20 17h2M20 7h2M7 20v2M7 2v2" />
+        <rect x="4" y="4" width="16" height="16" rx="2" />
+        <rect x="8" y="8" width="8" height="8" rx="1" />
+      </symbol>
+      <symbol id="icon-gpu" viewBox="0 0 24 24">
+        <path d="M2 17h18a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H2" />
+        <path d="M2 21V3" />
+        <path d="M7 17v3a1 1 0 0 0 1 1h5a1 1 0 0 0 1-1v-3" />
+        <circle cx="16" cy="11" r="2" />
+        <circle cx="8" cy="11" r="2" />
+      </symbol>
+      <symbol id="icon-battery" viewBox="0 0 24 24">
+        <path d="M22 14v-4" />
+        <rect x="2" y="6" width="16" height="12" rx="2" />
+      </symbol>
+      <symbol id="icon-thermometer" viewBox="0 0 24 24">
+        <path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0" />
+      </symbol>
+      <symbol id="icon-chevron" viewBox="0 0 24 24">
+        <path d="m6 9 6 6 6-6" />
+      </symbol>
+      <symbol id="icon-minus" viewBox="0 0 24 24">
+        <path d="M5 12h14" />
+      </symbol>
+      <symbol id="icon-close" viewBox="0 0 24 24">
+        <path d="M18 6 6 18m0-12 12 12" />
+      </symbol>
+      <symbol id="icon-shrink" viewBox="0 0 24 24">
+        <path d="m15 15 6 6m-6-6v4.8m0-4.8h4.8" />
+        <path d="M9 19.8V15m0 0H4.2M9 15l-6 6" />
+        <path d="M15 4.2V9m0 0h4.8M15 9l6-6" />
+        <path d="M9 4.2V9m0 0H4.2M9 9 3 3" />
+      </symbol>
+      <symbol id="icon-settings" viewBox="0 0 24 24">
+        <path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
+        <circle cx="12" cy="12" r="3" />
+      </symbol>
+    </defs>
+  </svg>
+
   <div class="app window" aria-label="MacToFan">
     <header class="titlebar">
+      <div class="app-logo" aria-hidden="true">
+        <svg class="icon"><use href="#icon-fan"></use></svg>
+      </div>
       <h1>MacToFan</h1>
-      <button id="btnTitleMinimize" class="title-action" type="button" aria-label="Minimize window">-</button>
-      <button id="btnTitleClose" class="title-action" type="button" aria-label="Close window">x</button>
+      <button id="btnTitleMinimize" class="title-action" type="button" aria-label="Minimize window" title="Minimize">
+        <svg class="icon" aria-hidden="true"><use href="#icon-minus"></use></svg>
+      </button>
+      <button id="btnTitleClose" class="title-action" type="button" aria-label="Close window" title="Close">
+        <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
+      </button>
     </header>
+
+    <div class="toolbar">
+      <div class="preset-controls">
+        <label class="preset-label" for="presetSelect">Active preset:</label>
+        <div class="preset-select-wrap">
+          <select id="presetSelect" class="preset-select" aria-label="Active preset">
+            <option value="custom">Custom*</option>
+          </select>
+          <svg class="icon preset-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+        </div>
+        <div class="gear-wrap">
+          <button id="btnGear" class="gear-button" type="button" aria-haspopup="menu"
+                  aria-expanded="false" aria-label="Preset actions" title="Preset actions">
+            <svg class="icon" aria-hidden="true"><use href="#icon-settings"></use></svg>
+          </button>
+          <div id="gearMenu" class="gear-menu" role="menu" hidden>
+            <button type="button" role="menuitem" data-action="save">Save</button>
+            <button type="button" role="menuitem" data-action="save-as">Save as&hellip;</button>
+            <button type="button" role="menuitem" data-action="rename">Rename&hellip;</button>
+            <button type="button" role="menuitem" class="destructive" data-action="delete">Delete</button>
+            <div class="menu-sep" role="separator"></div>
+            <button type="button" role="menuitem" data-action="discard">Discard changes</button>
+          </div>
+        </div>
+      </div>
+      <span class="sensors-label">Temperature sensors</span>
+    </div>
 
     <div id="notice" class="notice" hidden></div>
 
@@ -47,24 +129,179 @@
         <div id="sensorEmpty" class="empty" hidden>No temperature sensors answered.</div>
       </section>
     </div>
+
+    <footer class="footer">
+      <button id="btnMinimize" class="minimize-button" type="button" aria-label="Minimize" title="Minimize">
+        <svg class="icon" aria-hidden="true"><use href="#icon-shrink"></use></svg>
+      </button>
+      <div class="footer-actions">
+        <button id="btnSettings" class="footer-button" type="button">Settings</button>
+        <button id="btnAbout" class="footer-button" type="button">About</button>
+      </div>
+    </footer>
   </div>
 
   <dialog id="fanDialog" class="dialog fan-dialog">
     <form method="dialog" class="dialog-body" id="fanForm" novalidate>
-      <h2>Fan control</h2>
-      <p id="dialogFan"></p>
-      <div>
-        <label><input type="radio" name="fanMode" value="auto" id="modeAuto"> Automatic</label>
-        <label><input type="radio" name="fanMode" value="custom" id="modeCustom"> Custom</label>
+      <header class="dialog-head">
+        <h2>Fan control</h2>
+        <p class="dialog-fan" id="dialogFan"></p>
+      </header>
+
+      <div class="dialog-columns">
+        <div class="choice-group" role="radiogroup" aria-label="Fan control mode">
+          <label class="choice" id="choiceAuto">
+            <input type="radio" name="fanMode" value="auto" id="modeAuto">
+            <span class="choice-body">
+              <span class="choice-title">Automatic</span>
+              <span class="choice-note">The Mac's own firmware curve controls this fan.</span>
+            </span>
+          </label>
+          <label class="choice" id="choiceCustom">
+            <input type="radio" name="fanMode" value="custom" id="modeCustom">
+            <span class="choice-body">
+              <span class="choice-title">Custom</span>
+              <span class="choice-note">Set a fixed speed, or follow a temperature sensor.</span>
+            </span>
+          </label>
+        </div>
+
+        <fieldset class="custom-block" id="customFields">
+          <div class="segmented" role="radiogroup" aria-label="Custom control type">
+            <label class="segment">
+              <input type="radio" name="customKind" value="constant" id="kindConstant">
+              <span>Constant speed</span>
+            </label>
+            <label class="segment">
+              <input type="radio" name="customKind" value="sensor" id="kindSensor">
+              <span>Follow a sensor</span>
+            </label>
+          </div>
+
+          <div class="pane-constant" id="constantFields">
+            <div class="rpm-line">
+              <input id="rpmInput" type="number" inputmode="numeric" step="1" aria-label="Constant speed in RPM">
+              <span class="unit">RPM</span>
+            </div>
+            <input id="rpmSlider" type="range" step="1" aria-label="Constant speed slider">
+            <div class="range-labels">
+              <span id="rpmMinLabel"></span>
+              <span id="rpmMaxLabel"></span>
+            </div>
+          </div>
+
+          <div class="pane-sensor" id="sensorFields" hidden>
+            <div class="field field-row">
+              <span class="field-label" id="sensorLabel">Sensor</span>
+              <div class="picker" id="sensorPicker">
+                <button type="button" class="picker-button" id="sensorButton"
+                        aria-haspopup="listbox" aria-expanded="false"
+                        aria-labelledby="sensorLabel sensorValue">
+                  <span class="picker-value" id="sensorValue"></span>
+                  <span class="picker-caret" aria-hidden="true"></span>
+                </button>
+                <div class="picker-list" id="sensorList" role="listbox" tabindex="-1" hidden></div>
+              </div>
+            </div>
+            <div class="temp-row">
+              <div class="field field-row">
+                <label for="startTemp">Start at</label>
+                <div class="temp-input">
+                  <input id="startTemp" type="number" inputmode="numeric" step="1" value="50">
+                  <span id="startTempUnit">°C</span>
+                </div>
+              </div>
+              <div class="field field-row">
+                <label for="maxTemp">Full speed</label>
+                <div class="temp-input">
+                  <input id="maxTemp" type="number" inputmode="numeric" step="1" value="85">
+                  <span id="maxTempUnit">°C</span>
+                </div>
+              </div>
+            </div>
+            <p class="curve-preview" id="curvePreview"></p>
+          </div>
+        </fieldset>
       </div>
-      <div id="constantFields">
-        <input id="rpmInput" type="number" step="1">
-        <input id="rpmSlider" type="range" step="1">
-      </div>
+
       <p class="dialog-error" id="dialogError" hidden></p>
       <div class="dialog-buttons">
         <button type="button" id="dialogCancel" class="button">Cancel</button>
         <button type="submit" id="dialogOk" class="button primary">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="nameDialog" class="dialog">
+    <form method="dialog" class="dialog-body" id="nameForm">
+      <h2 id="nameTitle">Save preset</h2>
+      <div class="field">
+        <label for="nameInput">Preset name</label>
+        <input id="nameInput" type="text" maxlength="40" required autocomplete="off">
+        <span class="field-hint" id="nameHint"></span>
+      </div>
+      <p class="dialog-error" id="nameError" hidden></p>
+      <div class="dialog-buttons">
+        <button type="button" id="nameCancel" class="button">Cancel</button>
+        <button type="submit" class="button primary" id="nameOk">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirmDialog" class="dialog">
+    <form method="dialog" class="dialog-body">
+      <h2 id="confirmTitle">Delete preset</h2>
+      <p class="about-line" id="confirmText"></p>
+      <div class="dialog-buttons">
+        <button type="button" id="confirmCancel" class="button">Cancel</button>
+        <button type="button" id="confirmOk" class="button danger">Delete</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="settingsDialog" class="dialog settings-dialog">
+    <form method="dialog" class="dialog-body">
+      <h2>Settings</h2>
+      <div class="settings-list">
+        <label class="settings-check">
+          <input type="checkbox" id="optStartWithWindows">
+          <span>Autostart minimized when you log in (recommended)</span>
+        </label>
+        <label class="settings-check">
+          <input type="checkbox" id="optMinimizeToTray">
+          <span>Minimize and close to the notification area (keep running in tray)</span>
+        </label>
+        <label class="settings-check">
+          <input type="checkbox" id="optFahrenheit">
+          <span>Use Fahrenheit temperature scale (&deg;F)</span>
+        </label>
+        <label class="settings-check">
+          <input type="checkbox" id="optPrecise">
+          <span>Precise display of temperature when possible (e.g. 45.4)</span>
+        </label>
+      </div>
+      <div class="dialog-buttons">
+        <button type="submit" id="settingsClose" class="button primary">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="aboutDialog" class="dialog">
+    <form method="dialog" class="dialog-body">
+      <div class="about-head">
+        <div class="about-icon" aria-hidden="true">
+          <svg class="icon"><use href="#icon-fan"></use></svg>
+        </div>
+        <div>
+          <h2>MacToFan</h2>
+          <p class="about-line" id="aboutVersion"></p>
+        </div>
+      </div>
+      <p class="about-line">Independent learning project &mdash; fan and temperature monitor for Intel Macs running Windows.</p>
+      <p class="about-line muted">Safety: fan speeds are always clamped to hardware limits and restored to Auto on exit.</p>
+      <p class="about-line muted" id="aboutMode"></p>
+      <div class="dialog-buttons">
+        <button type="submit" class="button primary">Close</button>
       </div>
     </form>
   </dialog>
