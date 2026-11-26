@@ -35,6 +35,11 @@ test('Engine setConstant clamps out-of-range speeds and setAuto restores Auto', 
     assert.equal(low.clamped, true);
     assert.equal(low.rpm, 2160);
 
+    const high = await engine.setConstant(0, 99999);
+    assert.equal(high.ok, true);
+    assert.equal(high.clamped, true);
+    assert.equal(high.rpm, 6156 - 25);
+
     const auto = await engine.setAuto(0);
     assert.equal(auto.ok, true);
     assert.equal(engine.snapshot().fans[0].control.mode, 'auto');
@@ -43,7 +48,7 @@ test('Engine setConstant clamps out-of-range speeds and setAuto restores Auto', 
   }
 });
 
-test('Engine setSensorMode validates range and applies curve speed', async () => {
+test('Engine setSensorMode validates range and falls back to Auto if sensor fails', async () => {
   const link = new SimulatorLink();
   const engine = new Engine({ link, pollMs: 60000 });
   await engine.start();
@@ -54,6 +59,63 @@ test('Engine setSensorMode validates range and applies curve speed', async () =>
     const ok = await engine.setSensorMode(0, 'TC0C', 45, 85);
     assert.equal(ok.ok, true);
     assert.equal(engine.snapshot().fans[0].control.mode, 'sensor');
+
+    link.setUnreadable('TC0C', true);
+    await engine.poll();
+    assert.equal(engine.snapshot().fans[0].control.mode, 'auto');
+  } finally {
+    await engine.shutdown();
+  }
+});
+
+test('Engine triggers heat protection at >= 90 C and releases at <= 85 C', async () => {
+  const link = new SimulatorLink();
+  const engine = new Engine({ link, pollMs: 60000 });
+  await engine.start();
+  try {
+    link.setSensor('TC0C', 94);
+    await engine.poll();
+    assert.equal(engine.snapshot().hot, true);
+
+    const refused = await engine.setConstant(0, 2500);
+    assert.equal(refused.ok, false);
+
+    link.setSensor('TC0C', 60);
+    await engine.poll();
+    assert.equal(engine.snapshot().hot, false);
+  } finally {
+    await engine.shutdown();
+  }
+});
+
+test('Engine refuses writes when last reading is stale', async () => {
+  const link = new SimulatorLink();
+  const engine = new Engine({ link, pollMs: 60000 });
+  await engine.start();
+  try {
+    engine.lastGoodPollAt = Date.now() - 10000;
+    const res = await engine.setConstant(0, 3000);
+    assert.equal(res.ok, false);
+    assert.match(res.error, /too old/);
+  } finally {
+    await engine.shutdown();
+  }
+});
+
+test('Engine switches to monitor mode after 3 failed polls and recovers', async () => {
+  const link = new SimulatorLink();
+  const engine = new Engine({ link, pollMs: 60000 });
+  await engine.start();
+  try {
+    link.setAllReadsFailing(true);
+    await engine.poll();
+    await engine.poll();
+    await engine.poll();
+    assert.equal(engine.snapshot().mode, 'monitor');
+
+    link.setAllReadsFailing(false);
+    await engine.poll();
+    assert.equal(engine.snapshot().mode, 'simulator');
   } finally {
     await engine.shutdown();
   }
