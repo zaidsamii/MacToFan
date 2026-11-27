@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-11-27
+
+### Added
+- Full preset toolbar (Save, Save as, Rename, Delete, Discard changes) and `Custom*` tracking.
+- Sensor picker with icons, live curve preview, Settings dialog, and About dialog.
+- Fahrenheit/Celsius toggle, precise temperature display, and Windows login item setting.
+- Heat protection hysteresis (>= 90 C full speed, <= 85 C release) and asymmetric sensor smoothing.
+- `powerMonitor` suspend/resume Auto restore, single-instance lock, and `uncaughtException` cleanup.
+
 ## [0.2.0] - 2026-11-22
 
 ### Added
