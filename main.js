@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain, nativeImage, Tray, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeImage, Tray, Menu, powerMonitor } = require('electron');
 const { Engine } = require('./src/engine');
 const { HardwareLink } = require('./src/smc/hardware-link');
 const { SimulatorLink } = require('./src/smc/simulator-link');
@@ -12,8 +12,32 @@ const presets = require('./src/presets');
 const store = require('./src/store');
 
 const args = process.argv.slice(1);
-const SIMULATE = args.includes('--simulate');
-const HIDDEN_START = args.includes('--hidden');
+const SIMULATE = args.includes('--simulate') || args.includes('--selfcheck');
+const SELF_CHECK = args.includes('--selfcheck');
+// Started by Windows at login: the window stays in the tray.
+const HIDDEN_START = args.includes('--hidden') && !SELF_CHECK;
+
+// The check reports belong next to the source while we work on the app. A
+// packaged copy is installed read-only (Program Files, a ZIP the user opened),
+// so there the reports go to a folder the app may write to.
+const CHECKS_DIR =
+  process.env.SMCFANREPARE_CHECKS ||
+  (app.isPackaged
+    ? path.join(app.getPath('temp'), 'smcfanrepare-checks')
+    : path.join(__dirname, 'checks'));
+process.env.SMCFANREPARE_CHECKS = CHECKS_DIR;
+
+// A self-check must never touch the real settings of this computer, so it gets
+// a throwaway folder of its own, emptied before every run.
+if (SELF_CHECK) {
+  const folder = path.join(CHECKS_DIR, 'userdata');
+  try {
+    fs.rmSync(folder, { recursive: true, force: true });
+  } catch {
+    // A locked folder is not a reason to stop the check.
+  }
+  app.setPath('userData', folder);
+}
 
 const WINDOW_WIDTH = 740;
 const WINDOW_HEIGHT = 310;
@@ -25,10 +49,26 @@ let settings = store.load();
 let lastCustomControls = Array.isArray(settings.custom) && settings.custom.length > 0 ? settings.custom : null;
 let quitting = false;
 
+// This window is two text tables; software rendering is faster to start, uses
+// no GPU memory and avoids driver trouble on Boot Camp machines.
 app.disableHardwareAcceleration();
 
-const LOG_FILE = path.join(os.tmpdir(), 'smcfanrepare', 'main.log');
+// Logging goes to a file first. A console pipe can close at any time (a
+// terminal that went away, a paused reader); writing there must never be able
+// to break the app, so the pipe is only ever a mirror.
+const LOG_FILE = SELF_CHECK
+  ? path.join(CHECKS_DIR, 'main.log')
+  : path.join(os.tmpdir(), 'smcfanrepare', 'main.log');
+
+if (process.stdout && typeof process.stdout.on === 'function') {
+  process.stdout.on('error', () => {});
+}
+if (process.stderr && typeof process.stderr.on === 'function') {
+  process.stderr.on('error', () => {});
+}
+
 let logDirReady = false;
+let safetyDirReady = false;
 
 function log(message) {
   const line = `${new Date().toISOString()} ${message}\n`;
@@ -39,13 +79,45 @@ function log(message) {
     }
     fs.appendFileSync(LOG_FILE, line, 'utf8');
   } catch {
-    // ignore
+    // Logging must never break the app.
   }
   try {
     process.stdout.write(`[smcfanrepare] ${message}\n`);
   } catch {
-    // ignore
+    // The console may be gone; the file above already has the line.
   }
+}
+
+// Safety decisions get their own small log, so a problem can be read back
+// later without digging through the general log. No personal data is written.
+const SAFETY_LOG_FILE = SELF_CHECK
+  ? path.join(CHECKS_DIR, 'safety.log')
+  : path.join(app.getPath('userData'), 'safety.log');
+
+function safetyLog(event, detail) {
+  // Every safety decision goes to the general log, so section 9 of the
+  // specification holds even when the detailed local log is not active.
+  log(`safety: ${event}${detail ? ` ${detail}` : ''}`);
+  if (!SELF_CHECK) return;
+  const line = `${new Date().toISOString()} ${event}${detail ? ` ${detail}` : ''}\n`;
+  try {
+    if (!safetyDirReady) {
+      fs.mkdirSync(path.dirname(SAFETY_LOG_FILE), { recursive: true });
+      safetyDirReady = true;
+    }
+    fs.appendFileSync(SAFETY_LOG_FILE, line, 'utf8');
+  } catch {
+    // Logging must never break the app.
+  }
+}
+
+const hasSingleInstanceLock = SELF_CHECK || app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    showWindow();
+  });
 }
 
 function createWindow() {
@@ -69,6 +141,7 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
+      devTools: !SELF_CHECK,
       backgroundThrottling: false,
     },
   });
@@ -76,10 +149,22 @@ function createWindow() {
   win.setMenuBarVisibility(false);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
+
+  // Registered before the page starts loading, so the self-check can wait for
+  // it without asking the page any questions while it is still loading.
+  win.loadedPromise = new Promise((resolve) => {
+    win.webContents.once('did-finish-load', () => resolve(true));
+    setTimeout(() => resolve(false), 20000);
+  });
+
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
   win.once('ready-to-show', () => {
     if (!HIDDEN_START) win.show();
   });
+
+  // Closing the window follows the preference: keep running in the tray (only
+  // if a tray icon exists), or quit and give every fan back to Auto.
   win.on('close', (event) => {
     if (quitting) return;
     if (tray && !tray.isDestroyed() && settings.tray && settings.tray.minimizeToTray) {
@@ -87,16 +172,31 @@ function createWindow() {
       win.hide();
     }
   });
+
   win.on('closed', () => {
     mainWindow = null;
   });
+
+  win.on('unresponsive', () => log('the window stopped responding'));
+  win.webContents.on('render-process-gone', (_event, details) => {
+    log(`renderer process gone: ${JSON.stringify(details)}`);
+  });
+  win.webContents.on('unresponsive', () => log('the page stopped responding'));
+
   return win;
 }
 
 function createEngine() {
   const link = SIMULATE ? new SimulatorLink() : new HardwareLink();
-  return new Engine({ link, pollMs: 1000, logger: log });
+  return new Engine({
+    link,
+    pollMs: 1000,
+    logger: log,
+    safetyLog,
+  });
 }
+
+// Windows and tray ------------------------------------------------------------
 
 function showWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -105,18 +205,36 @@ function showWindow() {
   mainWindow.focus();
 }
 
+function trayImage() {
+  return nativeImage.createFromBuffer(drawIcon(16, 'colour'));
+}
+
+function trayLabel() {
+  return 'MacToFan';
+}
+
 function buildTrayMenu() {
   const state = computePresetState();
   const snapshot = engine ? engine.snapshot() : { fans: [] };
-  const fanItems = snapshot.fans.map((fan) => ({
-    label: `${fan.name}: ${fan.actual ?? '—'} RPM`,
-    enabled: false,
-  }));
+  const fanItems = snapshot.fans.map((fan) => {
+    const modeLabel =
+      fan.control.mode === 'constant'
+        ? `${fan.control.rpm} RPM`
+        : fan.control.mode === 'sensor'
+          ? 'Sensor'
+          : 'Auto';
+    return {
+      label: `${fan.name}: ${fan.actual ?? '—'} RPM (${modeLabel})`,
+      enabled: false,
+    };
+  });
   const presetItems = state.presets.map((preset) => ({
     label: preset.name,
     type: 'radio',
     checked: preset.id === state.activeId,
-    click: () => applyPresetById(preset.id).catch((err) => log(`tray preset failed: ${err.message}`)),
+    click: () => {
+      applyPresetById(preset.id).catch((err) => log(`tray preset failed: ${err.message}`));
+    },
   }));
   return Menu.buildFromTemplate([
     { label: 'Show MacToFan', click: showWindow },
@@ -129,14 +247,20 @@ function buildTrayMenu() {
   ]);
 }
 
+let lastTrayTooltip = '';
+
 function refreshTray() {
   if (!tray || tray.isDestroyed()) return;
-  tray.setToolTip('MacToFan');
+  const image = trayImage();
+  if (image) tray.setImage(image);
+  const label = trayLabel();
+  lastTrayTooltip = label;
+  tray.setToolTip(label);
   tray.setContextMenu(buildTrayMenu());
 }
 
 function createTray() {
-  const image = nativeImage.createFromBuffer(drawIcon(16, 'colour'));
+  const image = trayImage();
   if (!image) return;
   tray = new Tray(image);
   tray.on('click', showWindow);
@@ -146,6 +270,7 @@ function createTray() {
   refreshTray();
 }
 
+// Settings ------------------------------------------------------------------
 function publicSettings() {
   return {
     general: { ...store.DEFAULTS.general, ...(settings.general || {}) },
@@ -163,6 +288,24 @@ function broadcastSettings() {
   return payload;
 }
 
+function loginItemArgs() {
+  return app.isPackaged ? ['--hidden'] : [__dirname, '--hidden'];
+}
+
+function applyLoginItem() {
+  if (SELF_CHECK) return; // a check never touches the registry
+  const enabled = !!(settings.general && settings.general.startWithWindows);
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: enabled,
+      path: process.execPath,
+      args: loginItemArgs(),
+    });
+  } catch (err) {
+    log(`start with Windows could not be changed: ${err.message}`);
+  }
+}
+
 function applySettingsPatch(patch) {
   for (const group of ['general', 'tray', 'sensors']) {
     if (!patch || typeof patch[group] !== 'object' || patch[group] === null) continue;
@@ -175,9 +318,19 @@ function applySettingsPatch(patch) {
     settings[group] = nextGroup;
   }
   saveSettings();
-  refreshTray();
+  applyLoginItem();
+  if (!tray) {
+    createTray();
+  } else {
+    refreshTray();
+  }
   return broadcastSettings();
 }
+
+// Presets ------------------------------------------------------------------
+// The main process owns the preset state: the window only asks for changes and
+// draws what comes back. That way the tray, a restart and the window can never
+// disagree about which preset is active.
 
 let lastPresetJson = '';
 
@@ -238,6 +391,8 @@ function maybeSendPresets() {
   if (JSON.stringify(next) !== lastPresetJson) sendPresets(next);
 }
 
+// A control change is stored so that a restart comes back to the same fans,
+// and so that the window can show "Custom*" when the preset no longer fits.
 function persistPresets() {
   const state = computePresetState();
   settings.presets = userPresets();
@@ -252,10 +407,16 @@ async function applyControls(plan) {
   const notes = [];
   for (const item of plan) {
     let result;
-    if (item.mode === 'constant') result = await engine.setConstant(item.index, item.rpm);
-    else if (item.mode === 'sensor') result = await engine.setSensorMode(item.index, item.sensor, item.start, item.maxTemp);
-    else result = await engine.setAuto(item.index);
-    if (!result || !result.ok) notes.push(result && result.error ? result.error : `fan ${item.index} refused the change`);
+    if (item.mode === 'constant') {
+      result = await engine.setConstant(item.index, item.rpm);
+    } else if (item.mode === 'sensor') {
+      result = await engine.setSensorMode(item.index, item.sensor, item.start, item.maxTemp);
+    } else {
+      result = await engine.setAuto(item.index);
+    }
+    if (!result || !result.ok) {
+      notes.push(result && result.error ? result.error : `fan ${item.index} refused the change`);
+    }
   }
   return notes;
 }
@@ -264,15 +425,22 @@ async function applyPresetById(id) {
   if (id === 'custom') {
     if (!engine || engine.fans.length === 0) return { ok: false, error: 'There is no fan to control.' };
     const notes = lastCustomControls ? await applyControls(lastCustomControls) : [];
-    settings.activePresetId = 'custom';
+    const currentPreset = findPreset(settings.activePresetId || 'auto');
+    if (!currentPreset || presets.matches(currentPreset, currentControls(), engine.snapshot())) {
+      settings.activePresetId = 'custom';
+    }
     persistPresets();
     return { ok: notes.length === 0, notes, state: computePresetState() };
   }
+
   const preset = findPreset(id);
   if (!preset) return { ok: false, error: 'That preset does not exist.' };
   if (!engine || engine.fans.length === 0) return { ok: false, error: 'There is no fan to control.' };
+
   const notes = await applyControls(presets.planFor(preset, engine.snapshot()));
-  if (notes.length === 0) settings.activePresetId = preset.id;
+  if (notes.length === 0) {
+    settings.activePresetId = preset.id;
+  }
   persistPresets();
   return { ok: notes.length === 0, notes, state: computePresetState() };
 }
@@ -280,7 +448,13 @@ async function applyPresetById(id) {
 async function saveActivePreset() {
   const preset = findPreset(settings.activePresetId || 'auto');
   if (!preset) return { ok: false, needName: true, error: 'Choose a name for this preset.' };
-  if (preset.builtin) return { ok: false, needName: true, error: `"${preset.name}" is built in and cannot be changed.` };
+  if (preset.builtin) {
+    return {
+      ok: false,
+      needName: true,
+      error: `"${preset.name}" is built in and cannot be changed. Save this as a new preset instead.`,
+    };
+  }
   preset.fans = currentControls();
   persistPresets();
   return { ok: true, state: computePresetState() };
@@ -289,7 +463,9 @@ async function saveActivePreset() {
 async function savePresetAs(name) {
   const clean = presets.cleanName(name);
   if (!clean) return { ok: false, error: 'Enter a preset name.' };
-  if (presets.nameTaken(presetList(), clean)) return { ok: false, error: `There is already a preset called "${clean}".` };
+  if (presets.nameTaken(presetList(), clean)) {
+    return { ok: false, error: `There is already a preset called "${clean}".` };
+  }
   const preset = presets.makePreset(clean, currentControls());
   settings.presets = [...userPresets(), preset];
   settings.activePresetId = preset.id;
@@ -302,7 +478,9 @@ async function renamePreset(id, name) {
   if (!preset) return { ok: false, error: 'Only a preset you made can be renamed.' };
   const clean = presets.cleanName(name);
   if (!clean) return { ok: false, error: 'Enter a preset name.' };
-  if (presets.nameTaken(presetList(), clean, id)) return { ok: false, error: `There is already a preset called "${clean}".` };
+  if (presets.nameTaken(presetList(), clean, id)) {
+    return { ok: false, error: `There is already a preset called "${clean}".` };
+  }
   preset.name = clean;
   persistPresets();
   return { ok: true, state: computePresetState() };
@@ -318,6 +496,26 @@ async function deletePreset(id) {
   }
   persistPresets();
   return { ok: true, state: computePresetState() };
+}
+
+// The controls that were in force last time, or the active preset when the
+// fans were left on one.
+async function restoreSavedControls() {
+  if (!engine || engine.fans.length === 0) return;
+  const custom = Array.isArray(settings.custom) ? settings.custom : [];
+  if (custom.length > 0) {
+    const notes = await applyControls(custom);
+    log(`restored the last fan controls${notes.length ? ` (${notes.join('; ')})` : ''}`);
+    sendPresets();
+    return;
+  }
+  const activeId = settings.activePresetId || 'auto';
+  if (activeId !== 'auto' && activeId !== 'automatic') {
+    const result = await applyPresetById(activeId);
+    log(`restored preset "${result.state ? result.state.activeName : activeId}"`);
+    return;
+  }
+  sendPresets();
 }
 
 function registerIpc() {
@@ -337,6 +535,7 @@ function registerIpc() {
     persistPresets();
     return result;
   });
+
   ipcMain.handle('presets:state', () => computePresetState());
   ipcMain.handle('presets:apply', (_event, id) => applyPresetById(id));
   ipcMain.handle('presets:save', () => saveActivePreset());
@@ -346,8 +545,11 @@ function registerIpc() {
   ipcMain.handle('presets:discard', () => applyPresetById(settings.activePresetId || 'auto'));
   ipcMain.handle('window:minimize', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (tray && !tray.isDestroyed() && settings.tray && settings.tray.minimizeToTray) mainWindow.hide();
-    else mainWindow.minimize();
+    if (tray && !tray.isDestroyed() && settings.tray && settings.tray.minimizeToTray) {
+      mainWindow.hide();
+    } else {
+      mainWindow.minimize();
+    }
   });
   ipcMain.handle('window:close', () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
@@ -369,26 +571,53 @@ async function startEngine() {
     await engine.start();
   } catch (err) {
     log(`engine start failed: ${err.message}`);
+    // Never show made-up data when the real chip cannot be opened: the window
+    // stays up, explains the problem and reports no fans at all.
     const reason = err.message;
     engine = new Engine({
       link: {
         name: 'offline',
         start: async () => {},
-        read: async () => { throw new Error(reason); },
-        write: async () => { throw new Error(reason); },
+        read: async () => {
+          throw new Error(reason);
+        },
+        write: async () => {
+          throw new Error(reason);
+        },
         stop: async () => {},
       },
       pollMs: 1000,
       logger: log,
+      safetyLog,
     });
     engine.mode = 'monitor';
     engine.ready = true;
     engine.notice = `The fan chip could not be opened (${reason}). Monitoring only; no fan or sensor data is available.`;
   }
+
+  if (!engine) return;
+
   engine.on('update', (snapshot) => {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('engine:update', snapshot);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('engine:update', snapshot);
+    }
+    if (tray && !tray.isDestroyed()) {
+      const label = trayLabel();
+      if (label !== lastTrayTooltip) {
+        lastTrayTooltip = label;
+        tray.setToolTip(label);
+      }
+    }
+    // A fan that the engine hands back to Auto (a sensor stopped answering)
+    // changes the preset fit too, without any click.
     maybeSendPresets();
   });
+  log(`engine running: ${engine.fans.length} fans, poll every ${engine.pollMs} ms`);
+  // The window may have loaded while the chip was still opening; give it the
+  // first table now instead of waiting for the next poll.
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('engine:update', engine.snapshot());
+  }
 }
 
 async function shutdown(reason) {
@@ -397,7 +626,8 @@ async function shutdown(reason) {
   log(`shutting down (${reason})`);
   if (engine) {
     try {
-      await engine.shutdown();
+      const notes = await engine.shutdown();
+      for (const note of notes) log(`restore: ${note}`);
     } catch (err) {
       log(`shutdown error: ${err.message}`);
     }
@@ -405,16 +635,73 @@ async function shutdown(reason) {
   app.quit();
 }
 
-app.whenReady().then(async () => {
+if (hasSingleInstanceLock) {
+  app.whenReady().then(async () => {
+  log(`starting${SIMULATE ? ' (simulated fan chip)' : ''}${SELF_CHECK ? ' (self-check)' : ''}`);
+
   mainWindow = createWindow();
   registerIpc();
+  applyLoginItem();
   createTray();
-  await startEngine();
+
+  // The chip is opened while the page is still loading. Both take a few
+  // seconds on a Mac; running them one after the other made the window sit
+  // empty for the sum of the two.
+  const enginePromise = startEngine();
+  const loaded = await mainWindow.loadedPromise;
+  log(`page ready: ${loaded}`);
+  if (loaded && !HIDDEN_START) mainWindow.show();
+  await enginePromise;
+  await restoreSavedControls();
+
+  if (SELF_CHECK) {
+    const { runSelfCheck } = require('./src/selfcheck');
+    await runSelfCheck({
+      app,
+      window: mainWindow,
+      loaded: mainWindow.loadedPromise,
+      engine,
+      simulate: true,
+      root: __dirname,
+      shutdown,
+    }).catch((err) => {
+      log(`self-check crashed: ${err.stack || err.message}`);
+      app.exit(2);
+    });
+  } else {
+    powerMonitor.on('suspend', () => {
+      log('system suspending: releasing fans to Auto');
+      if (engine) engine.restoreAllAuto().catch((err) => log(`suspend restore failed: ${err.message}`));
+    });
+    powerMonitor.on('resume', async () => {
+      log('system resumed: refreshing readings and restoring controls');
+      if (!engine || quitting) return;
+      try {
+        await engine.poll();
+        await restoreSavedControls();
+      } catch (err) {
+        log(`resume restore failed: ${err.message}`);
+      }
+    });
+  }
+  });
+}
+
+app.on('window-all-closed', () => {
+  shutdown('all windows closed');
 });
 
-app.on('window-all-closed', () => shutdown('all windows closed'));
 app.on('before-quit', (event) => {
   if (quitting) return;
   event.preventDefault();
   shutdown('before-quit');
+});
+
+process.on('uncaughtException', (err) => {
+  log(`uncaught exception: ${err.stack || err.message}`);
+  if (engine) {
+    engine.restoreAllAuto().catch(() => {}).finally(() => app.exit(1));
+  } else {
+    app.exit(1);
+  }
 });
