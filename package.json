@@ -11,6 +11,9 @@
     "start": "electron .",
     "sim": "electron . --simulate",
     "selfcheck": "electron . --simulate --selfcheck",
+    "shortcut": "node scripts/install-shortcut.js",
+    "install-app": "node scripts/install-shortcut.js",
+    "uninstall-app": "node scripts/install-shortcut.js --uninstall",
     "hardware-test": "node scripts/hardware-test.js",
     "probe": "node scripts/smc-probe.js",
     "test": "node --test tests/*.test.js"
