@@ -11,6 +11,8 @@
     "start": "electron .",
     "sim": "electron . --simulate",
     "selfcheck": "electron . --simulate --selfcheck",
+    "pack": "node scripts/package.js",
+    "pack:quick": "node scripts/package.js --no-zip",
     "shortcut": "node scripts/install-shortcut.js",
     "install-app": "node scripts/install-shortcut.js",
     "uninstall-app": "node scripts/install-shortcut.js --uninstall",
