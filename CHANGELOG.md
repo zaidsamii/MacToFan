@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-11-29
+
+### Added
+- End-to-end `selfcheck` runner (`src/selfcheck.js`) driving the Electron app against `SimulatorLink`.
+- Diagnostic CLI scripts (`scripts/smc-probe.js`, `scripts/hardware-test.js`).
+- Windows shortcut installer (`scripts/install-shortcut.js`) and portable packager (`scripts/package.js`).
+
 ## [0.3.0] - 2026-11-27
 
 ### Added
