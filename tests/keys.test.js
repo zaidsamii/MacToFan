@@ -4,6 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   FAN_LIMIT,
+  SENSOR_TABLE,
+  CPU_CORE_KEYS,
   fanKeys,
   decodeFan,
   encodeFan,
@@ -43,4 +45,11 @@ test('decodeTemp rejects out-of-range or invalid hex values', () => {
   assert.equal(decodeTemp(''), null);
   assert.equal(decodeTemp('8000'), null); // -128 C
   assert.equal(decodeTemp('7fff'), 127.99609375);
+});
+
+test('SENSOR_TABLE includes all 15 known Mac SMC sensors and CPU cores', () => {
+  assert.equal(SENSOR_TABLE.length, 15);
+  for (const core of CPU_CORE_KEYS) {
+    assert.ok(SENSOR_TABLE.some((s) => s.key === core));
+  }
 });
