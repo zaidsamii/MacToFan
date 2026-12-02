@@ -4,6 +4,10 @@ const { spawn } = require('node:child_process');
 const path = require('node:path');
 const readline = require('node:readline');
 
+// Hardware link: one persistent PowerShell helper that owns the device handle.
+// Starting the helper is cheap; starting a new one for every read is not, so it
+// is started once and reused for the lifetime of the app.
+
 const HOST_SCRIPT = path.join(__dirname, 'smc-host.ps1');
 const DEFAULT_TIMEOUT = 4000;
 
@@ -16,6 +20,7 @@ class HardwareLink {
     this.nextId = 1;
     this.ready = false;
     this.dead = false;
+    this.stderr = [];
     this.timeout = options.timeout || DEFAULT_TIMEOUT;
   }
 
@@ -28,22 +33,66 @@ class HardwareLink {
     );
     this.proc = proc;
 
+    let readyTimer = null;
+    const clearReadyTimer = () => {
+      if (readyTimer) {
+        clearTimeout(readyTimer);
+        readyTimer = null;
+      }
+    };
+
     const readyPromise = new Promise((resolve, reject) => {
-      this.resolveReady = resolve;
-      this.rejectReady = reject;
+      this.resolveReady = () => {
+        clearReadyTimer();
+        resolve();
+      };
+      this.rejectReady = (err) => {
+        clearReadyTimer();
+        reject(err);
+      };
+      readyTimer = setTimeout(() => {
+        readyTimer = null;
+        reject(new Error('smc helper did not start in time'));
+      }, 15000);
     });
 
     readline.createInterface({ input: proc.stdout }).on('line', (line) => this.onLine(line));
+
+    proc.stderr.on('data', (chunk) => {
+      const text = chunk.toString().trim();
+      if (text) this.stderr.push(text);
+      if (this.stderr.length > 20) this.stderr.shift();
+    });
 
     proc.on('exit', (code) => {
       this.dead = true;
       this.ready = false;
       this.failAll(new Error(`smc helper exited (code ${code})`));
+      if (this.rejectReady) this.rejectReady(new Error(`smc helper exited (code ${code})`));
     });
 
-    await readyPromise;
-    await this.request('open');
-    this.ready = true;
+    proc.on('error', (err) => {
+      this.dead = true;
+      this.failAll(err);
+      if (this.rejectReady) this.rejectReady(err);
+    });
+
+    try {
+      await readyPromise;
+      // Usually the applesmc service is already running (it stays running), so
+      // the device opens straight away. Asking Windows about the service first
+      // costs about half a second on every start.
+      try {
+        await this.request('open');
+      } catch {
+        await this.request('service');
+        await this.request('open');
+      }
+      this.ready = true;
+    } catch (err) {
+      await this.stop();
+      throw err;
+    }
   }
 
   onLine(line) {
@@ -86,7 +135,13 @@ class HardwareLink {
         reject(new Error(`smc helper timeout on ${cmd}`));
       }, this.timeout);
       this.pending.set(id, { resolve, reject, timer });
-      this.proc.stdin.write(`${JSON.stringify({ id, cmd, ...extra })}\n`);
+      try {
+        this.proc.stdin.write(`${JSON.stringify({ id, cmd, ...extra })}\n`);
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(err);
+      }
     });
   }
 
@@ -100,18 +155,59 @@ class HardwareLink {
     await this.request('write', { key, hex });
   }
 
+  async restart() {
+    await this.stop();
+    this.dead = false;
+    this.ready = false;
+    await this.start();
+  }
+
   async stop() {
     const proc = this.proc;
     if (!proc) return;
     this.proc = null;
     try {
+      await Promise.race([
+        this.requestRaw(proc, 'quit'),
+        new Promise((resolve) => setTimeout(resolve, 1000)),
+      ]);
+    } catch {
+      // The helper may already be gone; nothing else to do.
+    }
+    try {
       proc.stdin.end();
-      proc.kill();
     } catch {
       // ignore
     }
+    if (!this.dead && !proc.killed) {
+      try {
+        proc.kill();
+      } catch {
+        // ignore
+      }
+    }
     this.dead = true;
     this.ready = false;
+    this.failAll(new Error('smc helper stopped'));
+  }
+
+  requestRaw(proc, cmd) {
+    if (this.dead || !proc) return Promise.resolve();
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`smc helper timeout on ${cmd}`));
+      }, 1000);
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        proc.stdin.write(`${JSON.stringify({ id, cmd })}\n`);
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(err);
+      }
+    });
   }
 }
 

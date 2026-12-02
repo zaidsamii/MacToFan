@@ -1,5 +1,9 @@
 'use strict';
 
+// Our own key table. The chip in this machine cannot enumerate its keys, so we
+// ask for a known list and keep whatever answers. Keys that do not answer are
+// simply not shown; nothing is invented.
+
 const FAN_LIMIT = 4;
 
 function fanKeys(index) {
@@ -37,14 +41,22 @@ function decodeTemp(hex) {
   return value;
 }
 
+// Sensor table in our own words. The order is the order the list is shown in.
 const SENSOR_TABLE = [
+  { key: 'TA1P', name: 'Airport Proximity' },
+  { key: 'TB0T', name: 'Battery Max' },
+  { key: 'TB1T', name: 'Battery Sensor 1' },
+  { key: 'TB2T', name: 'Battery Sensor 2' },
   { key: 'TC0C', name: 'CPU Core 1' },
   { key: 'TC1C', name: 'CPU Core 2' },
   { key: 'TC2C', name: 'CPU Core 3' },
   { key: 'TC3C', name: 'CPU Core 4' },
+  { key: 'TC0E', name: 'CPU PECI' },
   { key: 'TC0P', name: 'CPU Proximity' },
   { key: 'TG0D', name: 'GPU Die' },
   { key: 'TM0P', name: 'Memory Proximity' },
+  { key: 'TM0S', name: 'Memory Slot' },
+  { key: 'TP0P', name: 'Platform Controller Hub Die' },
   { key: 'TS0P', name: 'Palm Rest' },
 ];
 
