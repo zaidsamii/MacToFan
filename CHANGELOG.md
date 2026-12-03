@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-03
+
+### Changed
+- Hardened `HardwareLink` restart cooldown, ready-timeout cleanup, and service fallback on `open`.
+- Completed the 15-sensor SMC table in `src/smc/keys.js`.
+
+### Added
+- `SimulatorLink` fault-injection tests and full sensor table tests.
+- Project specification (`SPEC.md`), feature checklist (`CHECKLIST.md`), and `features.md`.
+
 ## [0.4.0] - 2026-11-29
 
 ### Added
