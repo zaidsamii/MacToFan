@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-05
+
+### Added
+- `CONTRIBUTING.md`, final `README.md`, and full unit + end-to-end selfcheck verification.
+
+### Changed
+- Finalized `package.json` scripts and `package-lock.json` for the 0.7.0 open-source release.
+
+## [0.6.0] - 2026-12-04
+
+### Added
+- `CONTRIBUTING.md`, finalized `README.md`, and `package-lock.json`.
+
 ## [0.5.0] - 2026-12-03
 
 ### Changed
