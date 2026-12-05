@@ -46,3 +46,10 @@ test('capture, makePreset, matches, and nameTaken work together', () => {
   assert.equal(presets.nameTaken([custom], '  gaming '), true);
   assert.equal(presets.nameTaken([custom], 'gaming', custom.id), false);
 });
+
+test('isBuiltinId identifies built-in presets only', () => {
+  assert.equal(presets.isBuiltinId('auto'), true);
+  assert.equal(presets.isBuiltinId('automatic'), true);
+  assert.equal(presets.isBuiltinId('full'), true);
+  assert.equal(presets.isBuiltinId('custom'), false);
+});
