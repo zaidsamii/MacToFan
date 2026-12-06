@@ -1,10 +1,10 @@
 # SmcFanRepare - SMC host
-# A long-lived helper that talks to the already-installed applesmc driver
-# through \\.\APPLESMC and DeviceIoControl. It reads one JSON request per line
-# from stdin and writes one JSON reply per line to stdout.
+# A long-lived helper that talks to an already-installed SMC driver
+# (applesmc or Boot Camp MacHALDriver) through DeviceIoControl. It reads one
+# JSON request per line from stdin and writes one JSON reply per line to stdout.
 #
-# It never modifies the driver, its service configuration, its files or the
-# registry. Writes are refused unless the key is a fan target key (F<n>Tg).
+# It never modifies drivers, service configurations, files or the registry.
+# Writes are refused unless the key is a fan target key (F<n>Tg) or FS! .
 
 $ErrorActionPreference = 'Stop'
 
@@ -17,7 +17,7 @@ try {
 # app's settings. Later starts only load it, which is a fraction of the work of
 # compiling it again on every launch. Change the version in the file name when
 # the C# itself changes, so an old DLL is never reused by mistake.
-$asmVersion = 'v1'
+$asmVersion = 'v2'
 $asmPath = Join-Path (Join-Path $env:LOCALAPPDATA 'SmcFanRepare') "SmcFanRepare.Smc.$asmVersion.dll"
 
 if (-not ('SmcFanRepare.Smc' -as [type])) {
@@ -29,11 +29,19 @@ using Microsoft.Win32.SafeHandles;
 
 namespace SmcFanRepare {
     public static class Smc {
-        const uint IOCTL_READ_KEY   = 0x220000;
-        const uint IOCTL_WRITE_KEY  = 0x220004;
-        const uint IOCTL_KEY_INFO   = 0x220008;
-        const uint IOCTL_KEY_INDEX  = 0x22000c;
-        const uint IOCTL_CAPABILITY = 0x220020;
+        const uint APPLESMC_READ_KEY   = 0x220000;
+        const uint APPLESMC_WRITE_KEY  = 0x220004;
+        const uint APPLESMC_KEY_INFO   = 0x220008;
+        const uint APPLESMC_KEY_INDEX  = 0x22000c;
+        const uint APPLESMC_CAPABILITY = 0x220020;
+
+        const uint MACHAL_READ_KEY     = 0x9C402454;
+        const uint MACHAL_WRITE_KEY    = 0x9C402458;
+        const uint MACHAL_KEY_INDEX    = 0x9C40245C;
+        const uint MACHAL_KEY_INFO     = 0x9C402460;
+
+        const uint GENERIC_READ  = 0x80000000u;
+        const uint GENERIC_WRITE = 0x40000000u;
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern SafeFileHandle CreateFileW(string name, uint access, uint share,
@@ -44,9 +52,23 @@ namespace SmcFanRepare {
             byte[] inBuffer, int inSize, byte[] outBuffer, int outSize,
             out int returned, IntPtr overlapped);
 
-        public static SafeFileHandle Open() {
-            return CreateFileW(@"\\.\APPLESMC", 0xC0000000u, 0x00000003u,
+        public static string DevicePath(string backend) {
+            if (backend == "applesmc") return @"\\.\APPLESMC";
+            if (backend == "machal") return @"\\.\MacHALDriver";
+            throw new ArgumentException("unknown backend: " + backend);
+        }
+
+        public static SafeFileHandle Open(string backend, bool writable) {
+            uint access = writable ? (GENERIC_READ | GENERIC_WRITE) : GENERIC_READ;
+            return CreateFileW(DevicePath(backend), access, 0x00000003u,
                 IntPtr.Zero, 3u, 0u, IntPtr.Zero);
+        }
+
+        public static bool CanOpen(string backend, bool writable, out int errorCode) {
+            using (var h = Open(backend, writable)) {
+                errorCode = h.IsInvalid ? Marshal.GetLastWin32Error() : 0;
+                return !h.IsInvalid;
+            }
         }
 
         public static int LastError() { return Marshal.GetLastWin32Error(); }
@@ -67,11 +89,28 @@ namespace SmcFanRepare {
             return System.Text.Encoding.ASCII.GetBytes(key.PadRight(4).Substring(0, 4));
         }
 
-        public static byte[] ReadKey(SafeFileHandle handle, string key) {
-            return Call(handle, IOCTL_READ_KEY, KeyCode(key), 32);
+        public static byte[] KeyInfo(SafeFileHandle handle, string backend, string key) {
+            if (backend == "machal") {
+                byte[] input = new byte[5];
+                Array.Copy(KeyCode(key), input, 4);
+                return Call(handle, MACHAL_KEY_INFO, input, 12);
+            }
+            return Call(handle, APPLESMC_KEY_INFO, KeyCode(key), 4);
         }
 
-        public static void WriteKey(SafeFileHandle handle, string key, byte[] data) {
+        public static byte[] ReadKey(SafeFileHandle handle, string backend, string key) {
+            if (backend == "machal") {
+                byte[] info = KeyInfo(handle, backend, key);
+                int size = info.Length > 0 ? info[0] : 0;
+                if (size < 1 || size > 32) {
+                    throw new InvalidOperationException("invalid SMC key size: " + size);
+                }
+                return Call(handle, MACHAL_READ_KEY, KeyCode(key), size);
+            }
+            return Call(handle, APPLESMC_READ_KEY, KeyCode(key), 32);
+        }
+
+        public static void WriteKey(SafeFileHandle handle, string backend, string key, byte[] data) {
             if (data == null || data.Length < 1 || data.Length > 32) {
                 throw new ArgumentException("data length out of range");
             }
@@ -79,17 +118,17 @@ namespace SmcFanRepare {
             Array.Copy(KeyCode(key), input, 4);
             input[4] = (byte)data.Length;
             Array.Copy(data, 0, input, 5, data.Length);
-            // The driver refuses a write whose output buffer is empty, even
-            // though the reply itself carries no data.
-            Call(handle, IOCTL_WRITE_KEY, input, 8);
+            if (backend == "machal") {
+                Call(handle, MACHAL_WRITE_KEY, input, 0);
+                return;
+            }
+            // The applesmc driver refuses a write whose output buffer is empty.
+            Call(handle, APPLESMC_WRITE_KEY, input, 8);
         }
 
-        public static byte[] KeyInfo(SafeFileHandle handle, string key) {
-            return Call(handle, IOCTL_KEY_INFO, KeyCode(key), 4);
-        }
-
-        public static bool Capability(SafeFileHandle handle) {
-            byte[] r = Call(handle, IOCTL_CAPABILITY, null, 1);
+        public static bool Capability(SafeFileHandle handle, string backend) {
+            if (backend == "machal") return true;
+            byte[] r = Call(handle, APPLESMC_CAPABILITY, null, 1);
             return r.Length > 0 && r[0] != 0;
         }
     }
@@ -122,6 +161,9 @@ if (-not $loaded) {
 }
 
 $script:device = $null
+$script:backend = $null
+$script:writable = $false
+$script:didWrite = $false
 
 function Send-Reply($reply) {
     [Console]::Out.WriteLine(($reply | ConvertTo-Json -Compress -Depth 8))
@@ -142,19 +184,38 @@ function ConvertFrom-Hex([string]$hex) {
     return $out
 }
 
+function Get-ServiceState([string]$name) {
+    try {
+        $svc = Get-Service -Name $name -ErrorAction Stop
+        return @{ exists = $true; status = [string]$svc.Status }
+    } catch {
+        return @{ exists = $false; status = 'NotFound' }
+    }
+}
+
+function Open-Backend([string]$backend, [bool]$writable) {
+    $handle = [SmcFanRepare.Smc]::Open($backend, $writable)
+    if ($handle.IsInvalid) {
+        $code = [SmcFanRepare.Smc]::LastError()
+        $handle.Dispose()
+        return @{ ok = $false; code = $code; path = [SmcFanRepare.Smc]::DevicePath($backend) }
+    }
+    return @{ ok = $true; handle = $handle; backend = $backend; path = [SmcFanRepare.Smc]::DevicePath($backend) }
+}
+
 # Crash path: when the app dies, stdin closes. Before leaving, put every fan
 # whose limits can be read back on Auto (target = maximum), which is exactly
 # what the Auto button does.
 function Restore-AllAuto {
-    if ($script:device -eq $null) { return }
+    if ($script:device -eq $null -or -not $script:writable -or -not $script:didWrite -or -not $script:backend) { return }
     for ($i = 0; $i -lt 4; $i++) {
         try {
-            $min = [SmcFanRepare.Smc]::ReadKey($script:device, "F${i}Mn")
-            $max = [SmcFanRepare.Smc]::ReadKey($script:device, "F${i}Mx")
+            $min = [SmcFanRepare.Smc]::ReadKey($script:device, $script:backend, "F${i}Mn")
+            $max = [SmcFanRepare.Smc]::ReadKey($script:device, $script:backend, "F${i}Mx")
             if ($min.Length -lt 2 -or $max.Length -lt 2) { continue }
             $maxValue = [BitConverter]::ToUInt16(@($max[1], $max[0]), 0)
             if ($maxValue -le 0) { continue }
-            [SmcFanRepare.Smc]::WriteKey($script:device, "F${i}Tg", @($max[0], $max[1]))
+            [SmcFanRepare.Smc]::WriteKey($script:device, $script:backend, "F${i}Tg", @($max[0], $max[1]))
         } catch {
             # A fan that cannot be read is left alone; it never held a value of ours.
         }
@@ -162,7 +223,7 @@ function Restore-AllAuto {
     # Release every force bit so the firmware owns the fans again. This is the
     # safe direction, and it also undoes a force bit left by a crash.
     try {
-        [SmcFanRepare.Smc]::WriteKey($script:device, 'FS! ', @(0, 0))
+        [SmcFanRepare.Smc]::WriteKey($script:device, $script:backend, 'FS! ', @(0, 0))
     } catch {
         # Some models have no force key; the target writes above still apply.
     }
@@ -188,6 +249,20 @@ while (-not $done) {
             'ping' {
                 $reply['pong'] = $true
             }
+            'probe' {
+                $errA = 0
+                $errM = 0
+                $openA = [SmcFanRepare.Smc]::CanOpen('applesmc', $false, [ref]$errA)
+                $openM = [SmcFanRepare.Smc]::CanOpen('machal', $false, [ref]$errM)
+                $reply['services'] = @{
+                    applesmc = (Get-ServiceState 'applesmc')
+                    MacHALDriver = (Get-ServiceState 'MacHALDriver')
+                }
+                $reply['devices'] = @{
+                    applesmc = @{ path = '\\.\APPLESMC'; openable = $openA; error = $errA }
+                    machal = @{ path = '\\.\MacHALDriver'; openable = $openM; error = $errM }
+                }
+            }
             'service' {
                 $svc = Get-Service -Name 'applesmc' -ErrorAction Stop
                 if ($svc.Status -ne 'Running') {
@@ -202,23 +277,55 @@ while (-not $done) {
                     $script:device.Dispose()
                     $script:device = $null
                 }
-                $handle = [SmcFanRepare.Smc]::Open()
-                if ($handle.IsInvalid) {
-                    $code = [SmcFanRepare.Smc]::LastError()
-                    $handle.Dispose()
-                    throw (New-Object System.ComponentModel.Win32Exception($code))
+                $script:backend = $null
+                $script:writable = $false
+
+                $requestedBackend = if ($req.backend) { [string]$req.backend } else { 'auto' }
+                $wantWrite = [bool]$req.writable
+                $candidates = if ($requestedBackend -eq 'auto') { @('applesmc', 'machal') } else { @($requestedBackend) }
+
+                $opened = $null
+                $errors = @()
+                foreach ($cand in $candidates) {
+                    $res = Open-Backend $cand $wantWrite
+                    if ($res.ok) {
+                        $opened = $res
+                        break
+                    }
+                    $errors += @{ backend = $cand; path = $res.path; code = $res.code }
                 }
-                $script:device = $handle
-                $reply['capability'] = [bool][SmcFanRepare.Smc]::Capability($handle)
+
+                if ($null -eq $opened) {
+                    $denied = $errors | Where-Object { $_.code -eq 5 } | Select-Object -First 1
+                    if ($wantWrite -and $denied) {
+                        throw ("Write access to " + $denied.path + " was denied (error 5). Please run MacToFan as administrator to control fan speeds.")
+                    }
+                    $checked = ($errors | ForEach-Object { "$($_.path) (error $($_.code))" }) -join ', '
+                    throw ("No SMC driver was found. Checked: $checked. Install Apple Boot Camp drivers (MacHALDriver) or run as administrator.")
+                }
+
+                $script:device = $opened.handle
+                $script:backend = $opened.backend
+                $script:writable = $wantWrite
+                $reply['backend'] = $opened.backend
+                $reply['device'] = $opened.path
+                $reply['writable'] = $wantWrite
+                $reply['capability'] = [bool][SmcFanRepare.Smc]::Capability($opened.handle, $opened.backend)
             }
             'read' {
-                if ($script:device -eq $null) { throw 'device not open' }
+                if ($script:device -eq $null -or -not $script:backend) { throw 'device not open' }
                 $values = @{}
                 foreach ($key in @($req.keys)) {
                     $name = [string]$key
                     try {
-                        $bytes = [SmcFanRepare.Smc]::ReadKey($script:device, $name)
+                        $bytes = [SmcFanRepare.Smc]::ReadKey($script:device, $script:backend, $name)
                         $values[$name] = @{ ok = $true; hex = (ConvertTo-Hex $bytes) }
+                    } catch [System.ComponentModel.Win32Exception] {
+                        if ($_.Exception.NativeErrorCode -eq 31) {
+                            $values[$name] = @{ ok = $false; missing = $true; error = 'key not present' }
+                        } else {
+                            $values[$name] = @{ ok = $false; error = $_.Exception.Message }
+                        }
                     } catch {
                         $values[$name] = @{ ok = $false; error = $_.Exception.Message }
                     }
@@ -226,7 +333,8 @@ while (-not $done) {
                 $reply['values'] = $values
             }
             'write' {
-                if ($script:device -eq $null) { throw 'device not open' }
+                if ($script:device -eq $null -or -not $script:backend) { throw 'device not open' }
+                if (-not $script:writable) { throw 'refused: device is opened read-only' }
                 $key = [string]$req.key
                 if ($key -ne 'FS! ' -and $key -notmatch '^F[0-9]Tg$') {
                     throw 'refused: only fan target keys and the force mask may be written'
@@ -239,13 +347,14 @@ while (-not $done) {
                 if ($key -eq 'FS! ' -and $bytes.Length -ne 2) {
                     throw 'refused: the force mask is two bytes'
                 }
-                [SmcFanRepare.Smc]::WriteKey($script:device, $key, $bytes)
+                [SmcFanRepare.Smc]::WriteKey($script:device, $script:backend, $key, $bytes)
+                $script:didWrite = $true
                 $reply['written'] = $key
             }
             'info' {
-                if ($script:device -eq $null) { throw 'device not open' }
+                if ($script:device -eq $null -or -not $script:backend) { throw 'device not open' }
                 $key = [string]$req.key
-                $bytes = [SmcFanRepare.Smc]::KeyInfo($script:device, $key)
+                $bytes = [SmcFanRepare.Smc]::KeyInfo($script:device, $script:backend, $key)
                 $reply['hex'] = (ConvertTo-Hex $bytes)
             }
             'close' {
@@ -253,6 +362,8 @@ while (-not $done) {
                     $script:device.Dispose()
                     $script:device = $null
                 }
+                $script:backend = $null
+                $script:writable = $false
                 $reply['closed'] = $true
             }
             'quit' {
@@ -260,6 +371,8 @@ while (-not $done) {
                     $script:device.Dispose()
                     $script:device = $null
                 }
+                $script:backend = $null
+                $script:writable = $false
                 $reply['bye'] = $true
                 $done = $true
             }

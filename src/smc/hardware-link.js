@@ -3,6 +3,7 @@
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const readline = require('node:readline');
+const { detectBackend, isWhitelistedWriteKey } = require('./backends');
 
 // Hardware link: one persistent PowerShell helper that owns the device handle.
 // Starting the helper is cheap; starting a new one for every read is not, so it
@@ -15,11 +16,16 @@ class HardwareLink {
   constructor(options = {}) {
     this.name = 'hardware';
     this.script = options.script || HOST_SCRIPT;
+    this.readOnly = Boolean(options.readOnly);
     this.proc = null;
     this.pending = new Map();
     this.nextId = 1;
     this.ready = false;
     this.dead = false;
+    this.backend = null;
+    this.device = null;
+    this.writable = false;
+    this.probeInfo = null;
     this.stderr = [];
     this.timeout = options.timeout || DEFAULT_TIMEOUT;
   }
@@ -79,15 +85,21 @@ class HardwareLink {
 
     try {
       await readyPromise;
-      // Usually the applesmc service is already running (it stays running), so
-      // the device opens straight away. Asking Windows about the service first
-      // costs about half a second on every start.
-      try {
-        await this.request('open');
-      } catch {
-        await this.request('service');
-        await this.request('open');
+      const probe = await this.request('probe');
+      this.probeInfo = probe;
+      const detected = detectBackend(probe);
+      if (!detected.backend) {
+        throw new Error(detected.error);
       }
+      if (detected.needsServiceStart) {
+        await this.request('service');
+      }
+      // Open with GENERIC_READ first; write access is requested only when a
+      // fan write is actually needed.
+      const opened = await this.request('open', { backend: detected.backend, writable: false });
+      this.backend = opened.backend || detected.backend;
+      this.device = opened.device || null;
+      this.writable = Boolean(opened.writable);
       this.ready = true;
     } catch (err) {
       await this.stop();
@@ -145,6 +157,18 @@ class HardwareLink {
     });
   }
 
+  async ensureWritable() {
+    if (this.readOnly) {
+      throw new Error('refused: hardware link is in read-only mode');
+    }
+    if (!this.backend) {
+      throw new Error('refused: no SMC backend is identified');
+    }
+    if (this.writable) return;
+    const opened = await this.request('open', { backend: this.backend, writable: true });
+    this.writable = Boolean(opened.writable);
+  }
+
   async read(keys) {
     if (!keys || keys.length === 0) return {};
     const reply = await this.request('read', { keys });
@@ -152,6 +176,13 @@ class HardwareLink {
   }
 
   async write(key, hex) {
+    if (!this.backend) {
+      throw new Error('refused: no SMC backend is identified');
+    }
+    if (!isWhitelistedWriteKey(key)) {
+      throw new Error(`refused: key "${key}" is not on the fan-write whitelist`);
+    }
+    await this.ensureWritable();
     await this.request('write', { key, hex });
   }
 
