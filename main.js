@@ -42,7 +42,7 @@ if (SELF_CHECK) {
 }
 
 const WINDOW_WIDTH = 740;
-const WINDOW_HEIGHT = 310;
+const WINDOW_HEIGHT = 315;
 
 let mainWindow = null;
 let tray = null;

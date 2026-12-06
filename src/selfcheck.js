@@ -217,12 +217,12 @@ async function runSelfCheck({ app, window, loaded, engine, shutdown }) {
   await sleep(300);
 
   // 1. The window itself ----------------------------------------------------
-  await step('window is loaded and fixed at 740x310', async () => {
+  await step('window is loaded and fixed at 740x315', async () => {
     const [width, height] = window.getContentSize();
     // Windows rounds the content size up by a pixel at 200% scaling.
     assert(
-      Math.abs(width - 740) <= 2 && Math.abs(height - 310) <= 2,
-      `content size is ${width}x${height}, expected 740x310`
+      Math.abs(width - 740) <= 2 && Math.abs(height - 315) <= 2,
+      `content size is ${width}x${height}, expected 740x315`
     );
     assert(window.isResizable() === false, 'the window can be resized, but it should be fixed');
     const title = await window.webContents.executeJavaScript('document.title');
