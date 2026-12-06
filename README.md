@@ -14,7 +14,10 @@ The app carries no Apple, Macs Fan Control or Crystal Idea name, code or logo.
 
 ## Supported hardware
 
-- **Tested:** `MacBookPro11,4` (MacBook Pro 15-inch) on Windows 10 with Boot Camp driver `MacHALDriver.sys` `6.200.6.0` (`5.1.0.0`).
+| Model | Driver | Monitoring | Fan control | Last tested |
+|---|---|---|---|---|
+| `MacBookPro11,4` (MacBook Pro 15-inch) | `MacHALDriver.sys` `6.200.6.0` (`5.1.0.0`) | Tested | Tested | 2026-12-06 |
+
 - **Untested:** All other Intel Mac models and Boot Camp versions are untested. Newer Intel Macs (for example, models with an Apple T2 Security Chip) may require an additional SMC unlock step that is not implemented or tested; if fan keys are missing or a write does not read back, MacToFan refuses fan control and stays in read-only monitoring mode.
 - **Not supported:** Apple Silicon Macs (M1/M2/M3/M4) do not run Boot Camp and are not supported.
 

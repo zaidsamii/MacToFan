@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Treat Win32 error 31 (`ERROR_GEN_FAILURE`) from absent SMC keys as "key not present" rather than a fatal error.
 - Enforce read-verification of fan keys and backend identification before allowing the write path.
+- Restore exact original `FS! ` and `F<n>Tg` values on Auto-restore, exit, and crash instead of writing `F<n>Mx`.
 
 ## [0.7.0] - 2026-12-05
 
