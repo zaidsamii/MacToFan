@@ -896,6 +896,30 @@ els.btnAbout.addEventListener('click', async () => {
   els.aboutDialog.showModal();
 });
 
+const btnSelfTest = document.getElementById('btnSelfTest');
+if (btnSelfTest) {
+  btnSelfTest.addEventListener('click', async () => {
+    btnSelfTest.disabled = true;
+    const prev = btnSelfTest.textContent;
+    btnSelfTest.textContent = 'Testing...';
+    try {
+      const res = await window.smr.runSelfTest();
+      if (res && !res.cancelled) {
+        if (res.ok) {
+          showNotice(`Self-test passed: ${res.tier} (Fan 0 reached ${Math.round(res.peakAc)} RPM and restored).`);
+        } else {
+          showNotice(`Self-test failed (${res.tier || 'monitoring-only'}): ${res.reason}`);
+        }
+      }
+    } catch (err) {
+      showNotice(`Self-test error: ${err.message}`);
+    } finally {
+      btnSelfTest.disabled = false;
+      btnSelfTest.textContent = prev;
+    }
+  });
+}
+
 async function boot() {
   window.smr.onUpdate((snapshot) => render(snapshot));
   window.smr.onPresets((state) => renderPresets(state));

@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('smr', {
   setAuto: (index) => ipcRenderer.invoke('engine:auto', index),
   setConstant: (index, rpm) => ipcRenderer.invoke('engine:constant', index, rpm),
   setSensor: (index, key, start, maxTemp) => ipcRenderer.invoke('engine:sensor', index, key, start, maxTemp),
+  runSelfTest: () => ipcRenderer.invoke('engine:selftest'),
   minimize: () => ipcRenderer.invoke('window:minimize'),
   closeWindow: () => ipcRenderer.invoke('window:close'),
   presets: () => ipcRenderer.invoke('presets:state'),

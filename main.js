@@ -8,6 +8,7 @@ const { Engine } = require('./src/engine');
 const { HardwareLink } = require('./src/smc/hardware-link');
 const { SimulatorLink } = require('./src/smc/simulator-link');
 const { runDiagnose } = require('./src/diagnose');
+const { runFanControlSelfTest } = require('./src/fan-test');
 const { drawIcon } = require('./src/icon');
 const presets = require('./src/presets');
 const store = require('./src/store');
@@ -556,6 +557,36 @@ function registerIpc() {
   ipcMain.handle('engine:sensor', async (_event, index, key, start, maxTemp) => {
     const result = await engine.setSensorMode(index, key, start, maxTemp);
     persistPresets();
+    return result;
+  });
+  ipcMain.handle('engine:selftest', async () => {
+    if (!engine) return { ok: false, reason: 'Engine is not running.' };
+    const choice = await dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      buttons: ['Run Self-Test', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      title: 'Fan Control Self-Test',
+      message: 'Test fan control on Fan 0?',
+      detail:
+        'This will briefly step Fan 0 to a safe speed (at least +500 RPM above current, at most 60% of max) for up to 20 seconds, then restore its exact original mode and target and verify for 10 seconds.',
+    });
+    if (choice.response !== 0) return { ok: false, cancelled: true };
+
+    const result = await runFanControlSelfTest({ engine, fanIndex: 0 });
+    settings = {
+      ...settings,
+      selfTest: {
+        status: result.ok ? 'passed' : 'failed',
+        tier: result.tier || (result.ok ? 'control-capable (self-tested)' : 'monitoring-only'),
+        reason: result.reason || null,
+        at: new Date().toISOString(),
+      },
+    };
+    store.save(settings);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('engine:update', engine.snapshot());
+    }
     return result;
   });
 
