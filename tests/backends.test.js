@@ -170,14 +170,16 @@ test('Engine refuses write path when backend cannot be identified', async () => 
   }
 });
 
-test('Engine clamps RPM, restores Auto on write error, and restores Auto on exit', async () => {
+test('Engine clamps RPM, restores Auto on write error, and restores original values on exit', async () => {
+  const origTargetHex = encodeFan(2274);
+  const origForceHex = '0002';
   const link = makeMockHardwareLink({
     FNum: '01',
     F0Mn: encodeFan(2000),
     F0Mx: encodeFan(6000),
-    F0Ac: encodeFan(2200),
-    F0Tg: encodeFan(2200),
-    'FS! ': '0000',
+    F0Ac: encodeFan(2278),
+    F0Tg: origTargetHex,
+    'FS! ': origForceHex,
   });
   const engine = new Engine({ link, pollMs: 60000 });
   await engine.start();
@@ -198,9 +200,9 @@ test('Engine clamps RPM, restores Auto on write error, and restores Auto on exit
     await engine.shutdown();
   }
   const lastTargetWrite = link.writes.filter((w) => w.key === 'F0Tg').pop();
-  assert.equal(lastTargetWrite.hex, encodeFan(6000));
+  assert.equal(lastTargetWrite.hex, origTargetHex);
   const lastForceWrite = link.writes.filter((w) => w.key === 'FS! ').pop();
-  assert.equal(lastForceWrite.hex, '0000');
+  assert.equal(lastForceWrite.hex, origForceHex);
 });
 
 test('Engine refuses control and restores Auto when chip ignores written target on read-back', async () => {
