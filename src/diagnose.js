@@ -4,7 +4,17 @@ const { execFile } = require('node:child_process');
 const os = require('node:os');
 const { HardwareLink } = require('./smc/hardware-link');
 const { BACKEND_ORDER, BACKENDS, detectBackend } = require('./smc/backends');
-const { FAN_LIMIT, SENSOR_TABLE, fanKeys, decodeFan, decodeTemp } = require('./smc/keys');
+const {
+  FAN_LIMIT,
+  SENSOR_TABLE,
+  fanKeys,
+  decodeFanByType,
+  decodeTempByType,
+  decodeValue,
+} = require('./smc/keys');
+const { discoverSmcTable } = require('./smc/discovery');
+const { selectModeStrategy } = require('./smc/strategies');
+const { computeCapabilityTier, getModelProfile, isT2Model } = require('./smc/models');
 
 function execPowerShellJson(script) {
   return new Promise((resolve) => {
@@ -41,20 +51,6 @@ async function getSystemInfo() {
   return (await execPowerShellJson(ps)) || {};
 }
 
-function decodeUint32BE(hex) {
-  if (typeof hex !== 'string' || hex.length < 8) return null;
-  const buf = Buffer.from(hex, 'hex');
-  if (buf.length < 4) return null;
-  return buf.readUInt32BE(0);
-}
-
-function decodeUint8(hex) {
-  if (typeof hex !== 'string' || hex.length < 2) return null;
-  const buf = Buffer.from(hex, 'hex');
-  if (buf.length < 1) return null;
-  return buf.readUInt8(0);
-}
-
 async function runDiagnose() {
   const lines = [];
   lines.push('=== MacToFan Diagnose Report ===');
@@ -63,15 +59,21 @@ async function runDiagnose() {
   const sys = await getSystemInfo();
   const osInfo = sys.os || {};
   const csInfo = sys.cs || {};
+  const modelId = csInfo.Model ? String(csInfo.Model).trim() : '';
   const winVer = osInfo.Caption
     ? `${osInfo.Caption} (${osInfo.Version || os.release()}, build ${osInfo.BuildNumber || '?'})`
     : `Windows ${os.release()}`;
-  const macModel = csInfo.Model
-    ? `${csInfo.Manufacturer || ''} ${csInfo.Model}${csInfo.SystemFamily ? ` (${csInfo.SystemFamily})` : ''}`.trim()
+  const macModel = modelId
+    ? `${csInfo.Manufacturer || ''} ${modelId}${csInfo.SystemFamily ? ` (${csInfo.SystemFamily})` : ''}`.trim()
     : 'Unknown';
 
+  const profile = getModelProfile(modelId);
   lines.push(`Windows: ${winVer}`);
   lines.push(`Mac model: ${macModel}`);
+  lines.push(`Model profile: ${profile.status} (${profile.notes})`);
+  if (isT2Model(modelId)) {
+    lines.push('T2 notice: T2-era Macs (2018+) are not implemented or tested for fan control; runs in monitoring mode.');
+  }
 
   const drivers = Array.isArray(sys.drivers) ? sys.drivers : [];
   if (drivers.length === 0) {
@@ -106,53 +108,94 @@ async function runDiagnose() {
       lines.push(`Detection note: ${detection.error}`);
     }
 
-    const keys = ['#KEY', 'FNum', 'FS! '];
-    for (let i = 0; i < FAN_LIMIT; i++) keys.push(...Object.values(fanKeys(i)));
-    for (const s of SENSOR_TABLE) keys.push(s.key);
+    const enumRes = await link.enumerate().catch(() => ({ count: null, keys: [] }));
+    const fnumEarly = await link.read(['FNum', 'FS! ', '#KEY']);
+    const fnumVal = decodeValue(fnumEarly.FNum?.hex, 'ui8');
+    const keyCount = enumRes.count != null ? enumRes.count : decodeValue(fnumEarly['#KEY']?.hex, 'ui32');
+    const table = discoverSmcTable(enumRes.keys || [], fnumVal);
+    const strategy = table.fans.length > 0
+      ? selectModeStrategy(table)
+      : fnumEarly['FS! ']?.ok
+        ? 'force-mask'
+        : 'none';
 
-    const values = await link.read(keys);
-    const keyCount = decodeUint32BE(values['#KEY']?.hex);
-    const fanCount = decodeUint8(values.FNum?.hex);
+    const readKeys = new Set(['FS! ']);
+    const fanSlots = table.fans.length > 0
+      ? table.fans
+      : Array.from({ length: FAN_LIMIT }, (_, i) => ({ index: i, keys: fanKeys(i), types: {} }));
+    for (const f of fanSlots) {
+      for (const k of Object.values(f.keys)) readKeys.add(k);
+    }
+    const tempSpecs = table.temperatures.length > 0 ? table.temperatures : SENSOR_TABLE;
+    for (const t of tempSpecs) readKeys.add(t.key);
+
+    const values = await link.read(Array.from(readKeys));
+    const discoveredFans = [];
+    for (const f of fanSlots) {
+      const types = f.types || {};
+      const ac = decodeFanByType(values[f.keys.actual]?.hex, types.actual || 'fpe2');
+      const mn = decodeFanByType(values[f.keys.min]?.hex, types.min || 'fpe2');
+      const mx = decodeFanByType(values[f.keys.max]?.hex, types.max || 'fpe2');
+      const tg = decodeFanByType(values[f.keys.target]?.hex, types.target || 'fpe2');
+      if (ac == null && mn == null && mx == null && tg == null) continue;
+      discoveredFans.push({
+        index: f.index,
+        types,
+        targetType: types.target || 'fpe2',
+        writable: mn != null && mx != null && tg != null,
+        ac,
+        mn,
+        mx,
+        tg,
+      });
+    }
+
+    const tierResult = computeCapabilityTier({
+      backend: link.backend,
+      fans: discoveredFans,
+      strategy,
+      model: modelId,
+    });
+
     lines.push(`SMC #KEY count: ${keyCount != null ? keyCount : 'unavailable'}`);
-    lines.push(`SMC FNum: ${fanCount != null ? fanCount : 'unavailable'}`);
-    if (values['FS! ']?.ok) {
-      lines.push(`SMC FS! : 0x${values['FS! '].hex}`);
+    lines.push(`SMC FNum / discovered fans: ${fnumVal != null ? fnumVal : '?'} / ${discoveredFans.length}`);
+    lines.push(`Mode strategy: ${strategy}`);
+    lines.push(`Support tier: ${tierResult.tier}`);
+    if (tierResult.reasons.length > 0) {
+      lines.push(`Tier reasons: ${tierResult.reasons.join(' | ')}`);
+    }
+    if (fnumEarly['FS! ']?.ok) {
+      lines.push(`SMC FS! : 0x${fnumEarly['FS! '].hex}`);
     }
 
     lines.push('Fans:');
-    let anyFan = false;
-    for (let i = 0; i < FAN_LIMIT; i++) {
-      const k = fanKeys(i);
-      const ac = decodeFan(values[k.actual]?.hex);
-      const mn = decodeFan(values[k.min]?.hex);
-      const mx = decodeFan(values[k.max]?.hex);
-      const tg = decodeFan(values[k.target]?.hex);
-      if (ac == null && mn == null && mx == null && tg == null) continue;
-      anyFan = true;
-      lines.push(
-        `  Fan ${i}: Ac=${ac != null ? Math.round(ac) : '?'} RPM, ` +
-          `Mn=${mn != null ? Math.round(mn) : '?'} RPM, ` +
-          `Mx=${mx != null ? Math.round(mx) : '?'} RPM, ` +
-          `Tg=${tg != null ? Math.round(tg) : '?'} RPM`
-      );
-    }
-    if (!anyFan) {
-      lines.push('  none answered (newer Macs such as T2 models may require an extra unlock step not yet implemented)');
+    if (discoveredFans.length === 0) {
+      lines.push('  none answered');
+    } else {
+      for (const f of discoveredFans) {
+        const t = f.types || {};
+        lines.push(
+          `  Fan ${f.index} [Ac:${t.actual || '?'} Mn:${t.min || '?'} Mx:${t.max || '?'} Tg:${t.target || '?'}${t.mode ? ` Md:${t.mode}` : ''}]: ` +
+            `Ac=${f.ac != null ? Math.round(f.ac) : '?'} Mn=${f.mn != null ? Math.round(f.mn) : '?'} ` +
+            `Mx=${f.mx != null ? Math.round(f.mx) : '?'} Tg=${f.tg != null ? Math.round(f.tg) : '?'} RPM`
+        );
+      }
     }
 
     lines.push('Temperatures:');
     let anyTemp = false;
-    for (const s of SENSOR_TABLE) {
-      const val = decodeTemp(values[s.key]?.hex);
+    for (const s of tempSpecs) {
+      const val = decodeTempByType(values[s.key]?.hex, s.type || 'sp78');
       if (val == null) continue;
       anyTemp = true;
-      lines.push(`  ${s.key} (${s.name}): ${val.toFixed(1)} C`);
+      lines.push(`  ${s.key} [${s.type || 'sp78'}] (${s.name}): ${val.toFixed(1)} C`);
     }
     if (!anyTemp) {
       lines.push('  none answered');
     }
   } catch (err) {
-    lines.push(`Chosen backend: none`);
+    lines.push('Chosen backend: none');
+    lines.push('Support tier: unsupported');
     lines.push(`Error: ${err.message}`);
   } finally {
     await link.stop().catch(() => {});
