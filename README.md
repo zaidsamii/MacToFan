@@ -6,16 +6,28 @@ build step and no package that has to be compiled.
 
 The app carries no Apple, Macs Fan Control or Crystal Idea name, code or logo.
 
+## Requirements
+
+- An **Intel Mac** running **Windows** via Boot Camp.
+- **Boot Camp drivers** installed (`MacHALDriver.sys`, included in Apple Boot Camp Support Software) or an already-installed `applesmc` driver. MacToFan does not bundle or install any third-party drivers.
+- **Administrator rights** when changing fan speeds (read-only monitoring and `npm run diagnose` open the driver with read-only access).
+
+## Supported hardware
+
+- **Tested:** `MacBookPro11,4` (MacBook Pro 15-inch) on Windows 10 with Boot Camp driver `MacHALDriver.sys` `6.200.6.0` (`5.1.0.0`).
+- **Untested:** All other Intel Mac models and Boot Camp versions are untested. Newer Intel Macs (for example, models with an Apple T2 Security Chip) may require an additional SMC unlock step that is not implemented or tested; if fan keys are missing or a write does not read back, MacToFan refuses fan control and stays in read-only monitoring mode.
+- **Not supported:** Apple Silicon Macs (M1/M2/M3/M4) do not run Boot Camp and are not supported.
+
 ## Start it
 
 ```powershell
 npm install          # once
-npm start            # the real fan chip (asks for administrator rights)
+npm start            # the real fan chip (auto-detects applesmc, then MacHALDriver)
 npm run sim          # a pretend fan chip, safe on any machine
+npm run diagnose     # read-only hardware diagnostic report (never writes)
 ```
 
-The fan chip is only reachable by an elevated program. Without that the app
-opens, says so, shows no invented numbers and never writes a fan value.
+If no supported SMC driver is found or write access is denied, the app opens in monitoring-only mode, explains what was checked, and never writes a fan value.
 
 ## Check it
 
@@ -54,13 +66,30 @@ the Desktop and in the Start Menu with administrator rights.
 
 ## Safety
 
-- No fan is ever told to go below its minimum or above its maximum.
+> **Use at your own risk.** Controlling hardware fans overrides firmware cooling behavior. Although MacToFan enforces strict safety limits, you are responsible for monitoring your system temperatures.
+
+- Only whitelisted fan keys (`F<n>Tg` and `FS! `) may be written; all other SMC keys are read-only.
+- Fan targets are read-verified before writing and clamped to the hardware `min`/`max` RPM range.
 - A sensor that stops answering puts its fan back on Auto.
 - Above 90 °C every fan goes to full speed and manual changes are refused.
-- Auto is restored when the app closes, including crash and cleanup paths.
+- Auto is restored when the app closes, on suspend, on backend errors, and on crash/cleanup paths.
 
 The app is never started on its own: it runs only when you open it. "Start with
 Windows" is off by default and can be switched on in Preferences.
 
 Settings, presets and the safety log are kept in `%APPDATA%\SmcFanRepare`, never
 in this folder.
+
+## Troubleshooting
+
+Run the read-only diagnostic command (or click **Copy Diagnose Report** in the tray menu):
+
+```powershell
+npm run diagnose
+```
+
+It prints your Windows version, Mac model, driver file versions, detected services/devices, chosen backend, `#KEY` count, `FNum`, fan RPMs, and temperatures without writing anything to the hardware.
+
+- **No SMC driver found:** Install Apple Boot Camp Support Software for your Mac model so `MacHALDriver.sys` is installed and running.
+- **Access denied when changing fan speed:** Run MacToFan as Administrator.
+- **Reporting an issue:** Open a GitHub issue and paste the full output of `npm run diagnose`.

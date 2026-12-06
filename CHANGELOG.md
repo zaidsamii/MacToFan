@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Boot Camp `MacHALDriver.sys` (`\\.\MacHALDriver`) SMC backend with auto-detection (`applesmc` first, then `MacHALDriver`).
+- Minimum-access device opening (`GENERIC_READ` for monitoring and diagnostics; write access requested only when writing fan speeds).
+- `npm run diagnose` CLI command and "Copy Diagnose Report" tray menu item for read-only hardware diagnostics.
+- Unit tests covering backend detection order, error messages, missing-key handling, write whitelist, clamping, and Auto restore.
+- GitHub bug report issue template and README hardware/troubleshooting documentation.
+
+### Fixed
+- Treat Win32 error 31 (`ERROR_GEN_FAILURE`) from absent SMC keys as "key not present" rather than a fatal error.
+- Enforce read-verification of fan keys and backend identification before allowing the write path.
+
 ## [0.7.0] - 2026-12-05
 
 ### Added
