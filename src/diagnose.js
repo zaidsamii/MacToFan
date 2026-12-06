@@ -1,7 +1,9 @@
 'use strict';
 
 const { execFile } = require('node:child_process');
+const fs = require('node:fs');
 const os = require('node:os');
+const path = require('node:path');
 const { HardwareLink } = require('./smc/hardware-link');
 const { BACKEND_ORDER, BACKENDS, detectBackend } = require('./smc/backends');
 const {
@@ -51,7 +53,8 @@ async function getSystemInfo() {
   return (await execPowerShellJson(ps)) || {};
 }
 
-async function runDiagnose() {
+async function runDiagnose(options = {}) {
+  const requestedBackend = options.backend || 'auto';
   const lines = [];
   lines.push('=== MacToFan Diagnose Report ===');
   lines.push('Mode: READ-ONLY, nothing was written');
@@ -84,7 +87,7 @@ async function runDiagnose() {
     }
   }
 
-  const link = new HardwareLink({ readOnly: true });
+  const link = new HardwareLink({ readOnly: true, backend: requestedBackend });
   try {
     await link.start();
     const probe = link.probeInfo || {};
@@ -158,11 +161,25 @@ async function runDiagnose() {
     });
 
     lines.push(`SMC #KEY count: ${keyCount != null ? keyCount : 'unavailable'}`);
+    lines.push(`SMC enumerated keys (F/T/#KEY): ${Array.isArray(enumRes.keys) ? enumRes.keys.length : 0}`);
     lines.push(`SMC FNum / discovered fans: ${fnumVal != null ? fnumVal : '?'} / ${discoveredFans.length}`);
     lines.push(`Mode strategy: ${strategy}`);
     lines.push(`Support tier: ${tierResult.tier}`);
     if (tierResult.reasons.length > 0) {
       lines.push(`Tier reasons: ${tierResult.reasons.join(' | ')}`);
+    }
+    try {
+      const appData = process.env.APPDATA;
+      if (appData) {
+        const raw = fs.readFileSync(path.join(appData, 'SmcFanRepare', 'settings.json'), 'utf8');
+        const saved = JSON.parse(raw);
+        if (saved && saved.selfTest && saved.selfTest.status) {
+          const st = saved.selfTest;
+          lines.push(`Last self-test: ${st.status} (${st.tier || '?'})${st.reason ? ` - ${st.reason}` : ''}`);
+        }
+      }
+    } catch {
+      // No saved self-test result yet.
     }
     if (fnumEarly['FS! ']?.ok) {
       lines.push(`SMC FS! : 0x${fnumEarly['FS! '].hex}`);
