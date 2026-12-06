@@ -52,6 +52,7 @@ class Engine extends EventEmitter {
     // The chip's fan-force mask (key "FS! "). Null means this model has no
     // such key and the target is written on its own.
     this.forceMask = null;
+    this.initialForceMask = null;
     this.everForced = false;
     this.smoothedSensors = new Map();
     this.lastRestartAt = 0;
@@ -127,6 +128,7 @@ class Engine extends EventEmitter {
         max: Math.round(max),
         actual: actual == null ? null : Math.round(actual),
         target: target == null ? null : Math.round(target),
+        initialTarget: target == null ? null : Math.round(target),
         control: { mode: 'auto', rpm: null, sensor: null, start: null, maxTemp: null, note: null },
         writable: target != null,
         missedReads: 0,
@@ -211,7 +213,10 @@ class Engine extends EventEmitter {
     const maskHex = values['FS! '] && values['FS! '].hex;
     // Keep the last known mask when a single read fails: forgetting it could
     // leave a force bit behind after the fan was given back to Auto.
-    if (maskHex && maskHex.length >= 4) this.forceMask = parseInt(maskHex.slice(0, 4), 16);
+    if (maskHex && maskHex.length >= 4) {
+      this.forceMask = parseInt(maskHex.slice(0, 4), 16);
+      if (this.initialForceMask === null) this.initialForceMask = this.forceMask;
+    }
     for (const fan of this.fans) {
       const min = decodeFan(values[fan.keys.min]?.hex);
       const max = decodeFan(values[fan.keys.max]?.hex);
@@ -317,8 +322,9 @@ class Engine extends EventEmitter {
   async releaseFan(fan) {
     if (this.forceMask == null) return true;
     const bit = 1 << fan.index;
-    if ((this.forceMask & bit) === 0) return true;
-    const next = this.forceMask & ~bit;
+    const originalBit = (this.initialForceMask ?? 0) & bit;
+    if ((this.forceMask & bit) === originalBit) return true;
+    const next = (this.forceMask & ~bit) | originalBit;
     try {
       await this.link.write('FS! ', next.toString(16).padStart(4, '0'));
       this.forceMask = next;
@@ -333,10 +339,11 @@ class Engine extends EventEmitter {
   async clearForce(reason) {
     // A model without the force key (null) has nothing to clear unless this
     // run forced a fan before the key stopped answering.
-    if ((this.forceMask === 0 || this.forceMask === null) && !this.everForced) return true;
+    const original = this.initialForceMask ?? 0;
+    if ((this.forceMask === original || this.forceMask === null) && !this.everForced) return true;
     try {
-      await this.link.write('FS! ', '0000');
-      this.forceMask = 0;
+      await this.link.write('FS! ', original.toString(16).padStart(4, '0'));
+      this.forceMask = original;
       this.everForced = false;
       this.safetyLog('force-clear', reason);
       return true;
@@ -387,8 +394,8 @@ class Engine extends EventEmitter {
         wanted = curveSpeed(fan, temperature, fan.control.start, fan.control.maxTemp);
         holdBelowAuto = true;
       } else if (fan.control.mode === 'auto' && fan.lastWritten != null) {
-        // Cooling down after a heat warning: hand the fan back to the firmware.
-        wanted = fan.max;
+        // Cooling down after a heat warning: restore the original target.
+        wanted = this.restoreTargetRpm(fan);
       }
 
       if (wanted == null) continue;
@@ -466,14 +473,20 @@ class Engine extends EventEmitter {
     fan.lastWritten = null;
   }
 
-  // Give a fan back to Auto for real: write its maximum to the target key, then
+  restoreTargetRpm(fan) {
+    if (Number.isFinite(fan.initialTarget)) return fan.initialTarget;
+    return fan.min;
+  }
+
+  // Give a fan back to Auto for real: restore its original target, then
   // remember that the fan is on Auto. Used whenever a safety rule fires.
   async returnToAuto(fan, note) {
     this.safetyLog('auto', `fan ${fan.index}: ${note}`);
     if (fanLimitsKnown(fan)) {
+      const target = this.restoreTargetRpm(fan);
       try {
-        await this.link.write(fan.keys.target, encodeFan(fan.max));
-        fan.lastWritten = fan.max;
+        await this.link.write(fan.keys.target, encodeFan(target));
+        fan.lastWritten = target;
         this.stats.writes += 1;
       } catch (err) {
         note = `${note} (Auto could not be written: ${err.message})`;
@@ -495,13 +508,14 @@ class Engine extends EventEmitter {
         this.setAutoLocal(fan, 'the fan limits are unknown');
         return { ok: false, error: 'the fan limits are unknown, so nothing is written' };
       }
+      const target = this.restoreTargetRpm(fan);
       try {
-        await this.link.write(fan.keys.target, encodeFan(fan.max));
+        await this.link.write(fan.keys.target, encodeFan(target));
         this.setAutoLocal(fan, null);
         await this.releaseFan(fan);
         this.stats.writes += 1;
         await this._pollOnce();
-        return { ok: true, mode: 'auto', rpm: fan.max };
+        return { ok: true, mode: 'auto', rpm: target };
       } catch (err) {
         this.setAutoLocal(fan, `Auto could not be written (${err.message})`);
         return { ok: false, error: err.message };
@@ -634,11 +648,12 @@ class Engine extends EventEmitter {
           notes.push(`fan ${fan.index}: limits unknown, nothing to restore`);
           continue;
         }
-        if (fan.control.mode === 'auto' && !this.hot && fan.lastWritten == null && fan.target === fan.max) {
+        const target = this.restoreTargetRpm(fan);
+        if (fan.control.mode === 'auto' && !this.hot && fan.lastWritten == null && fan.target === target) {
           continue;
         }
         try {
-          await this.link.write(fan.keys.target, encodeFan(fan.max));
+          await this.link.write(fan.keys.target, encodeFan(target));
           this.setAutoLocal(fan, null);
           notes.push(`fan ${fan.index}: back on Auto`);
         } catch (err) {

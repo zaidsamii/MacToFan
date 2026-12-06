@@ -164,6 +164,8 @@ $script:device = $null
 $script:backend = $null
 $script:writable = $false
 $script:didWrite = $false
+$script:originalTargets = @{}
+$script:originalForceMask = $null
 
 function Send-Reply($reply) {
     [Console]::Out.WriteLine(($reply | ConvertTo-Json -Compress -Depth 8))
@@ -203,29 +205,42 @@ function Open-Backend([string]$backend, [bool]$writable) {
     return @{ ok = $true; handle = $handle; backend = $backend; path = [SmcFanRepare.Smc]::DevicePath($backend) }
 }
 
-# Crash path: when the app dies, stdin closes. Before leaving, put every fan
-# whose limits can be read back on Auto (target = maximum), which is exactly
-# what the Auto button does.
-function Restore-AllAuto {
-    if ($script:device -eq $null -or -not $script:writable -or -not $script:didWrite -or -not $script:backend) { return }
+# Crash path: when the app dies, stdin closes. Before leaving, restore the
+# original fan targets and force mask that were saved before the first write.
+function Save-OriginalFanState {
+    if ($script:device -eq $null -or -not $script:backend) { return }
     for ($i = 0; $i -lt 4; $i++) {
-        try {
-            $min = [SmcFanRepare.Smc]::ReadKey($script:device, $script:backend, "F${i}Mn")
-            $max = [SmcFanRepare.Smc]::ReadKey($script:device, $script:backend, "F${i}Mx")
-            if ($min.Length -lt 2 -or $max.Length -lt 2) { continue }
-            $maxValue = [BitConverter]::ToUInt16(@($max[1], $max[0]), 0)
-            if ($maxValue -le 0) { continue }
-            [SmcFanRepare.Smc]::WriteKey($script:device, $script:backend, "F${i}Tg", @($max[0], $max[1]))
-        } catch {
-            # A fan that cannot be read is left alone; it never held a value of ours.
+        $k = "F${i}Tg"
+        if (-not $script:originalTargets.ContainsKey($k)) {
+            try {
+                $tg = [SmcFanRepare.Smc]::ReadKey($script:device, $script:backend, $k)
+                if ($tg.Length -ge 2) { $script:originalTargets[$k] = @($tg[0], $tg[1]) }
+            } catch { }
         }
     }
-    # Release every force bit so the firmware owns the fans again. This is the
-    # safe direction, and it also undoes a force bit left by a crash.
-    try {
-        [SmcFanRepare.Smc]::WriteKey($script:device, $script:backend, 'FS! ', @(0, 0))
-    } catch {
-        # Some models have no force key; the target writes above still apply.
+    if ($null -eq $script:originalForceMask) {
+        try {
+            $fs = [SmcFanRepare.Smc]::ReadKey($script:device, $script:backend, 'FS! ')
+            if ($fs.Length -ge 2) { $script:originalForceMask = @($fs[0], $fs[1]) }
+        } catch { }
+    }
+}
+
+function Restore-AllAuto {
+    if ($script:device -eq $null -or -not $script:writable -or -not $script:didWrite -or -not $script:backend) { return }
+    foreach ($entry in $script:originalTargets.GetEnumerator()) {
+        try {
+            [SmcFanRepare.Smc]::WriteKey($script:device, $script:backend, $entry.Key, $entry.Value)
+        } catch {
+            # A fan that could not be read originally is left alone.
+        }
+    }
+    if ($null -ne $script:originalForceMask) {
+        try {
+            [SmcFanRepare.Smc]::WriteKey($script:device, $script:backend, 'FS! ', $script:originalForceMask)
+        } catch {
+            # Some models have no force key; the target writes above still apply.
+        }
     }
 }
 
@@ -346,6 +361,9 @@ while (-not $done) {
                 $bytes = ConvertFrom-Hex $hex
                 if ($key -eq 'FS! ' -and $bytes.Length -ne 2) {
                     throw 'refused: the force mask is two bytes'
+                }
+                if (-not $script:didWrite) {
+                    Save-OriginalFanState
                 }
                 [SmcFanRepare.Smc]::WriteKey($script:device, $script:backend, $key, $bytes)
                 $script:didWrite = $true
