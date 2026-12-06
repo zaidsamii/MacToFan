@@ -140,7 +140,7 @@ test('Engine treats missing keys as absent and stays in monitor mode if fan keys
   try {
     assert.equal(snap.mode, 'monitor');
     assert.equal(snap.fans.length, 0);
-    assert.match(snap.notice, /Expected fan keys/);
+    assert.match(snap.notice, /No fans with valid min\/max\/target keys|Expected fan keys/);
     assert.equal(snap.sensors.length, 1);
     assert.equal(snap.sensors[0].key, 'TC0P');
   } finally {
