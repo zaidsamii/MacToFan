@@ -14,12 +14,33 @@ The app carries no Apple, Macs Fan Control or Crystal Idea name, code or logo.
 
 ## Supported hardware
 
-| Model | Driver | Monitoring | Fan control | Last tested |
-|---|---|---|---|---|
-| `MacBookPro11,4` (MacBook Pro 15-inch) | `MacHALDriver.sys` `6.200.6.0` (`5.1.0.0`) | Tested | Tested | 2026-12-06 |
+| Model identifier | Years | Status | Notes |
+|---|---|---|---|
+| `MacBookPro11,4` | 2015 | Verified control | 2 fans (`fpe2`), `FS!` bitmask mode, tested with `MacHALDriver.sys` `6.200.6.0` |
+| Other pre-2018 Intel Macs | 2006–2017 | Untested | Monitoring works; fan control only enabled if keys, types, and mode strategy verify |
+| T2-era Intel Macs (`MacBookPro15,*`, `16,*`, `MacBookAir8,*`, `9,*`, `Macmini8,1`, `iMac20,*`, `iMacPro1,1`, `MacPro7,1`) | 2018–2020 | Monitoring only | T2 SMC unlock is not implemented or tested; fan writes are refused |
+| Apple Silicon Macs (M1/M2/M3/M4) | 2020+ | Unsupported | Apple Silicon Macs do not run Boot Camp |
 
-- **Untested:** All other Intel Mac models and Boot Camp versions are untested. Newer Intel Macs (for example, models with an Apple T2 Security Chip) may require an additional SMC unlock step that is not implemented or tested; if fan keys are missing or a write does not read back, MacToFan refuses fan control and stays in read-only monitoring mode.
-- **Not supported:** Apple Silicon Macs (M1/M2/M3/M4) do not run Boot Camp and are not supported.
+## Is your Mac supported?
+
+Run the read-only diagnostic command:
+
+```powershell
+npm run diagnose
+```
+
+It reports your Mac model, Boot Camp driver version, discovered SMC keys/types, mode strategy, and one of three support tiers:
+
+- **`control-capable`**: fan keys, supported data types (`fpe2`, `flt`, `ui16`, `ui8`), and a known mode strategy (`F<n>Md` or `FS!`) were all discovered. On untested models, the first fan write requires an explicit user action in the UI and read-back verification.
+- **`monitoring-only`**: sensors and/or fan RPMs can be read safely, but fan control is disabled (for example on T2-era Macs, unknown key types, or missing mode keys).
+- **`unsupported`**: no SMC backend (`applesmc` or `MacHALDriver`) was found.
+
+## Help us test
+
+If you run Windows via Boot Camp on an Intel Mac other than `MacBookPro11,4`, you can help expand the verified table:
+
+1. Run `npm run diagnose` (or click **Copy Diagnose Report** in the tray menu). It is strictly read-only and contains no usernames or personal paths.
+2. Open an issue using the **Add / report a Mac model** template and paste the report.
 
 ## Start it
 

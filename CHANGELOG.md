@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Dynamic SMC key discovery (`KEY_BY_INDEX` / `KEY_INFO`) and support for `fpe2`, `sp78`, `ui8`, `ui16`, `ui32`, and `flt` data types.
+- Fan mode strategy layer (`F<n>Md` per-fan mode key and `FS! ` bitmask) with monitoring-only fallback when no strategy matches.
+- Capability tier classification (`control-capable`, `monitoring-only`, `unsupported`), T2-era model detection, and `src/smc/models.json` model profiles.
+- Extended `npm run diagnose` output with discovered fan count, key types, mode strategy, and capability tier.
+- "Add / report a Mac model" GitHub issue template and README "Is your Mac supported?" / "Help us test" sections.
 - Boot Camp `MacHALDriver.sys` (`\\.\MacHALDriver`) SMC backend with auto-detection (`applesmc` first, then `MacHALDriver`).
 - Minimum-access device opening (`GENERIC_READ` for monitoring and diagnostics; write access requested only when writing fan speeds).
 - `npm run diagnose` CLI command and "Copy Diagnose Report" tray menu item for read-only hardware diagnostics.
