@@ -96,7 +96,7 @@ class Engine extends EventEmitter {
 
   // Every fan slot the chip could have, plus the sensors, in one request.
   startupKeys() {
-    const keys = [];
+    const keys = ['FNum'];
     for (let index = 0; index < FAN_LIMIT; index++) keys.push(...Object.values(fanKeys(index)));
     for (const sensor of SENSOR_TABLE) keys.push(sensor.key);
     keys.push('FS! ');
@@ -128,7 +128,7 @@ class Engine extends EventEmitter {
         actual: actual == null ? null : Math.round(actual),
         target: target == null ? null : Math.round(target),
         control: { mode: 'auto', rpm: null, sensor: null, start: null, maxTemp: null, note: null },
-        writable: true,
+        writable: target != null,
         missedReads: 0,
         lastWritten: null,
       });
@@ -136,7 +136,11 @@ class Engine extends EventEmitter {
 
     this.fans = found;
     if (found.length === 0) {
-      this.notice = 'No fans were found. The app keeps monitoring only.';
+      this.mode = 'monitor';
+      this.notice = 'Expected fan keys (FNum, min, max, target) are missing or incomplete. Staying in read-only monitoring mode.';
+    } else if (found.every((f) => !f.writable)) {
+      this.mode = 'monitor';
+      this.notice = 'Fan target keys could not be read-verified. Staying in read-only monitoring mode.';
     }
     return found;
   }
@@ -219,7 +223,7 @@ class Engine extends EventEmitter {
       fan.actual = actual == null ? null : Math.round(actual);
       fan.target = target == null ? null : Math.round(target);
 
-      const readable = min != null && max != null && fanLimitsKnown(fan);
+      const readable = min != null && max != null && target != null && fanLimitsKnown(fan);
       if (readable) {
         anyReadableFan = true;
         fan.missedReads = 0;
@@ -505,15 +509,27 @@ class Engine extends EventEmitter {
     });
   }
 
+  backendIdentified() {
+    if (!this.link) return false;
+    return this.link.name === 'simulator' || Boolean(this.link.backend);
+  }
+
   async setConstant(index, rpm) {
     return this.enqueue(async () => {
       const fan = this.findFan(index);
       if (!fan) return { ok: false, error: 'no such fan' };
+      if (!this.backendIdentified()) {
+        this.safetyLog('write-refused', `fan ${index}: no SMC backend identified`);
+        return { ok: false, error: 'no SMC backend is identified, so nothing is written' };
+      }
       const hot = this.hotRefusal();
       if (hot) return { ok: false, error: hot };
       if (!this.readingIsFresh()) {
         this.safetyLog('write-refused', `fan ${index}: the last reading is stale`);
         return { ok: false, error: 'the last reading is too old, so nothing is written' };
+      }
+      if (!fan.writable || fan.target == null || !fanLimitsKnown(fan)) {
+        return { ok: false, error: 'the fan limits or target key could not be read-verified, so nothing is written' };
       }
       const check = checkTarget(fan, rpm);
       if (!check.ok) return { ok: false, error: check.reason };
@@ -539,6 +555,12 @@ class Engine extends EventEmitter {
         fan.lastWritten = targetRpm;
         this.stats.writes += 1;
         await this._pollOnce();
+        if (fan.target == null || Math.abs(fan.target - targetRpm) > WRITE_THRESHOLD_RPM) {
+          const msg = 'the chip did not accept the fan target on read-back; staying in read-only monitoring mode';
+          await this.returnToAuto(fan, msg);
+          fan.writable = false;
+          return { ok: false, error: msg };
+        }
         return { ok: true, mode: 'constant', rpm: targetRpm, clamped, note: reason };
       } catch (err) {
         await this.releaseFan(fan);
@@ -552,13 +574,19 @@ class Engine extends EventEmitter {
     return this.enqueue(async () => {
       const fan = this.findFan(index);
       if (!fan) return { ok: false, error: 'no such fan' };
+      if (!this.backendIdentified()) {
+        this.safetyLog('write-refused', `fan ${index}: no SMC backend identified`);
+        return { ok: false, error: 'no SMC backend is identified, so nothing is written' };
+      }
       const hot = this.hotRefusal();
       if (hot) return { ok: false, error: hot };
       if (!this.readingIsFresh()) {
         this.safetyLog('write-refused', `fan ${index}: the last reading is stale`);
         return { ok: false, error: 'the last reading is too old, so nothing is written' };
       }
-      if (!fanLimitsKnown(fan)) return { ok: false, error: 'the fan limits are unknown, so nothing is written' };
+      if (!fan.writable || fan.target == null || !fanLimitsKnown(fan)) {
+        return { ok: false, error: 'the fan limits or target key could not be read-verified, so nothing is written' };
+      }
       if (!Number.isFinite(startTemp) || !Number.isFinite(maxTemp) || !(maxTemp > startTemp)) {
         return { ok: false, error: 'the temperature range is not valid' };
       }
