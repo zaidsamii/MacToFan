@@ -23,7 +23,7 @@ const BACKENDS = {
 };
 
 function isWhitelistedWriteKey(key) {
-  return typeof key === 'string' && (key === 'FS! ' || /^F[0-9]Tg$/.test(key));
+  return typeof key === 'string' && (key === 'FS! ' || /^F[0-9](Tg|Md)$/.test(key));
 }
 
 function describeProbeEntry(meta, svc, dev) {

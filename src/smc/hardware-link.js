@@ -175,6 +175,25 @@ class HardwareLink {
     return reply.values || {};
   }
 
+  async keyInfo(key) {
+    if (!key) throw new Error('missing key');
+    const reply = await this.request('info', { key });
+    return {
+      hex: reply.hex || '',
+      size: Number.isFinite(reply.size) ? reply.size : null,
+      type: typeof reply.type === 'string' ? reply.type : null,
+      attr: Number.isFinite(reply.attr) ? reply.attr : null,
+    };
+  }
+
+  async enumerate() {
+    const reply = await this.request('enumerate');
+    return {
+      count: Number.isFinite(reply.count) ? reply.count : 0,
+      keys: Array.isArray(reply.keys) ? reply.keys : [],
+    };
+  }
+
   async write(key, hex) {
     if (!this.backend) {
       throw new Error('refused: no SMC backend is identified');

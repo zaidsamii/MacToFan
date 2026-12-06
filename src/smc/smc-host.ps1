@@ -17,7 +17,7 @@ try {
 # app's settings. Later starts only load it, which is a fraction of the work of
 # compiling it again on every launch. Change the version in the file name when
 # the C# itself changes, so an old DLL is never reused by mistake.
-$asmVersion = 'v2'
+$asmVersion = 'v3'
 $asmPath = Join-Path (Join-Path $env:LOCALAPPDATA 'SmcFanRepare') "SmcFanRepare.Smc.$asmVersion.dll"
 
 if (-not ('SmcFanRepare.Smc' -as [type])) {
@@ -96,6 +96,16 @@ namespace SmcFanRepare {
                 return Call(handle, MACHAL_KEY_INFO, input, 12);
             }
             return Call(handle, APPLESMC_KEY_INFO, KeyCode(key), 4);
+        }
+
+        public static string KeyByIndex(SafeFileHandle handle, string backend, uint index) {
+            byte[] idxBytes = BitConverter.GetBytes(index);
+            if (backend == "machal") {
+                byte[] res = Call(handle, MACHAL_KEY_INDEX, idxBytes, 5);
+                return System.Text.Encoding.ASCII.GetString(res, 0, Math.Min(4, res.Length));
+            }
+            byte[] resA = Call(handle, APPLESMC_KEY_INDEX, idxBytes, 4);
+            return System.Text.Encoding.ASCII.GetString(resA, 0, Math.Min(4, resA.Length));
         }
 
         public static byte[] ReadKey(SafeFileHandle handle, string backend, string key) {
@@ -351,8 +361,8 @@ while (-not $done) {
                 if ($script:device -eq $null -or -not $script:backend) { throw 'device not open' }
                 if (-not $script:writable) { throw 'refused: device is opened read-only' }
                 $key = [string]$req.key
-                if ($key -ne 'FS! ' -and $key -notmatch '^F[0-9]Tg$') {
-                    throw 'refused: only fan target keys and the force mask may be written'
+                if ($key -ne 'FS! ' -and $key -notmatch '^F[0-9](Tg|Md)$') {
+                    throw 'refused: only fan target, fan mode and force mask keys may be written'
                 }
                 $hex = [string]$req.hex
                 if ($hex -notmatch '^([0-9a-fA-F]{2}){1,32}$') {
@@ -374,6 +384,41 @@ while (-not $done) {
                 $key = [string]$req.key
                 $bytes = [SmcFanRepare.Smc]::KeyInfo($script:device, $script:backend, $key)
                 $reply['hex'] = (ConvertTo-Hex $bytes)
+                if ($bytes.Length -ge 1) { $reply['size'] = [int]$bytes[0] }
+                if ($bytes.Length -ge 8) {
+                    $reply['type'] = [System.Text.Encoding]::ASCII.GetString($bytes, 4, 4)
+                }
+                if ($bytes.Length -ge 9) { $reply['attr'] = [int]$bytes[8] }
+            }
+            'enumerate' {
+                if ($script:device -eq $null -or -not $script:backend) { throw 'device not open' }
+                $countBytes = [SmcFanRepare.Smc]::ReadKey($script:device, $script:backend, '#KEY')
+                $count = 0
+                if ($countBytes.Length -ge 4) {
+                    $count = ([uint32]$countBytes[0] -shl 24) -bor ([uint32]$countBytes[1] -shl 16) -bor ([uint32]$countBytes[2] -shl 8) -bor [uint32]$countBytes[3]
+                }
+                if ($count -gt 4096) { $count = 4096 }
+                $items = New-Object System.Collections.Generic.List[object]
+                for ([uint32]$idx = 0; $idx -lt $count; $idx++) {
+                    try {
+                        $k = [SmcFanRepare.Smc]::KeyByIndex($script:device, $script:backend, $idx)
+                        if ($k -match '^(F|T|#KEY)') {
+                            try {
+                                $ib = [SmcFanRepare.Smc]::KeyInfo($script:device, $script:backend, $k)
+                                $sz = if ($ib.Length -ge 1) { [int]$ib[0] } else { 0 }
+                                $tp = if ($ib.Length -ge 8) { [System.Text.Encoding]::ASCII.GetString($ib, 4, 4) } else { '' }
+                                $at = if ($ib.Length -ge 9) { [int]$ib[8] } else { 0 }
+                                $items.Add(@{ key = $k; size = $sz; type = $tp; attr = $at })
+                            } catch {
+                                $items.Add(@{ key = $k; size = 0; type = ''; attr = 0 })
+                            }
+                        }
+                    } catch {
+                        # Skip unreadable index entries.
+                    }
+                }
+                $reply['count'] = $count
+                $reply['keys'] = $items.ToArray()
             }
             'close' {
                 if ($script:device -ne $null) {
