@@ -288,15 +288,6 @@ while (-not $done) {
                     machal = @{ path = '\\.\MacHALDriver'; openable = $openM; error = $errM }
                 }
             }
-            'service' {
-                $svc = Get-Service -Name 'applesmc' -ErrorAction Stop
-                if ($svc.Status -ne 'Running') {
-                    Start-Service -Name 'applesmc' -ErrorAction Stop
-                    $svc.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running,
-                        [TimeSpan]::FromSeconds(5))
-                }
-                $reply['service'] = [string]$svc.Status
-            }
             'open' {
                 if ($script:device -ne $null) {
                     $script:device.Dispose()

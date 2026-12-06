@@ -78,15 +78,6 @@ function detectBackend(probe = {}) {
         error: null,
       };
     }
-
-    if (id === 'applesmc' && svc.exists && svc.status !== 'Running') {
-      return {
-        backend: id,
-        needsServiceStart: true,
-        checked,
-        error: null,
-      };
-    }
   }
 
   return {

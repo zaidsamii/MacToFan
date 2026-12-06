@@ -28,7 +28,7 @@ test('detectBackend prefers applesmc over machal when both are openable', () => 
   assert.equal(res.error, null);
 });
 
-test('detectBackend falls back to machal when applesmc is absent', () => {
+test('detectBackend falls back to machal when applesmc is absent or stopped', () => {
   const res = detectBackend({
     services: {
       applesmc: { exists: false, status: 'NotFound' },
@@ -42,6 +42,19 @@ test('detectBackend falls back to machal when applesmc is absent', () => {
   assert.equal(res.backend, 'machal');
   assert.equal(res.needsServiceStart, false);
   assert.equal(res.error, null);
+
+  const stoppedRes = detectBackend({
+    services: {
+      applesmc: { exists: true, status: 'Stopped' },
+      MacHALDriver: { exists: true, status: 'Running' },
+    },
+    devices: {
+      applesmc: { openable: false, error: 2 },
+      machal: { openable: true, error: 0 },
+    },
+  });
+  assert.equal(stoppedRes.backend, 'machal');
+  assert.equal(stoppedRes.needsServiceStart, false);
 });
 
 test('detectBackend returns null with clear human-readable error when no backend is found', () => {

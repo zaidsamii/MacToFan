@@ -17,6 +17,7 @@ class HardwareLink {
     this.name = 'hardware';
     this.script = options.script || HOST_SCRIPT;
     this.readOnly = Boolean(options.readOnly);
+    this.requestedBackend = options.backend || 'auto';
     this.proc = null;
     this.pending = new Map();
     this.nextId = 1;
@@ -87,17 +88,17 @@ class HardwareLink {
       await readyPromise;
       const probe = await this.request('probe');
       this.probeInfo = probe;
-      const detected = detectBackend(probe);
-      if (!detected.backend) {
+      const targetBackend = this.requestedBackend && this.requestedBackend !== 'auto'
+        ? this.requestedBackend
+        : detectBackend(probe).backend;
+      if (!targetBackend) {
+        const detected = detectBackend(probe);
         throw new Error(detected.error);
-      }
-      if (detected.needsServiceStart) {
-        await this.request('service');
       }
       // Open with GENERIC_READ first; write access is requested only when a
       // fan write is actually needed.
-      const opened = await this.request('open', { backend: detected.backend, writable: false });
-      this.backend = opened.backend || detected.backend;
+      const opened = await this.request('open', { backend: targetBackend, writable: false });
+      this.backend = opened.backend || targetBackend;
       this.device = opened.device || null;
       this.writable = Boolean(opened.writable);
       this.ready = true;
