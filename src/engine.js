@@ -6,10 +6,14 @@ const {
   SENSOR_TABLE,
   CPU_CORE_KEYS,
   fanKeys,
-  decodeFan,
-  decodeTemp,
-  encodeFan,
+  decodeFanByType,
+  encodeFanByType,
+  decodeTempByType,
+  normalizeType,
 } = require('./smc/keys');
+const { discoverSmcTable } = require('./smc/discovery');
+const { selectModeStrategy, buildHoldWrite, buildReleaseWrite } = require('./smc/strategies');
+const { computeCapabilityTier, getModelProfile } = require('./smc/models');
 const {
   fanLimitsKnown,
   checkTarget,
@@ -54,6 +58,13 @@ class Engine extends EventEmitter {
     this.forceMask = null;
     this.initialForceMask = null;
     this.everForced = false;
+    this.model = options.model || null;
+    this.modelProfile = getModelProfile(this.model);
+    this.smcTable = null;
+    this.sensorSpecs = SENSOR_TABLE;
+    this.modeStrategy = 'none';
+    this.capabilityTier = 'unsupported';
+    this.capabilityReasons = [];
     this.smoothedSensors = new Map();
     this.lastRestartAt = 0;
     this.restartAttempts = 0;
@@ -72,11 +83,43 @@ class Engine extends EventEmitter {
     const chipMs = Date.now() - startedAt;
     this.mode = this.link.name === 'simulator' ? 'simulator' : 'hardware';
 
+    if (typeof this.link.enumerate === 'function') {
+      try {
+        const enumRes = await this.link.enumerate();
+        this.smcTable = discoverSmcTable(enumRes.keys || []);
+        if (this.smcTable.temperatures.length > 0) {
+          this.sensorSpecs = this.smcTable.temperatures;
+        }
+        this.modeStrategy = selectModeStrategy(this.smcTable);
+      } catch (err) {
+        this.logger(`smc enumerate failed, falling back to known key table: ${err.message}`);
+      }
+    }
+
     // One reading for the whole start: it finds the fans and fills the first
     // table in the same round trip, so the window is not empty for two of them.
     const values = await this.link.read(this.startupKeys());
     this.discoverFans(values);
     this.applyValues(values);
+
+    if (!this.smcTable || this.smcTable.fans.length === 0) {
+      const hasMd = this.fans.some((f) => values[`F${f.index}Md`]?.ok);
+      this.modeStrategy = hasMd ? 'fan-mode-key' : values['FS! ']?.ok ? 'force-mask' : 'none';
+    }
+
+    const tierResult = computeCapabilityTier({
+      backend: this.link.name === 'simulator' ? 'simulator' : this.link.backend,
+      fans: this.fans,
+      strategy: this.modeStrategy,
+      model: this.model,
+    });
+    this.capabilityTier = tierResult.tier;
+    this.capabilityReasons = tierResult.reasons;
+    if (this.capabilityTier !== 'control-capable') {
+      this.mode = 'monitor';
+      this.notice = this.capabilityReasons.join(' ');
+    }
+
     await this.applyControls(values);
     this.ready = true;
     this.lastGoodPollAt = Date.now();
@@ -97,40 +140,65 @@ class Engine extends EventEmitter {
 
   // Every fan slot the chip could have, plus the sensors, in one request.
   startupKeys() {
-    const keys = ['FNum'];
-    for (let index = 0; index < FAN_LIMIT; index++) keys.push(...Object.values(fanKeys(index)));
-    for (const sensor of SENSOR_TABLE) keys.push(sensor.key);
-    keys.push('FS! ');
-    return keys;
+    const keys = new Set(['FNum', 'FS! ']);
+    if (this.smcTable && this.smcTable.fans.length > 0) {
+      for (const f of this.smcTable.fans) {
+        for (const k of Object.values(f.keys)) keys.add(k);
+      }
+    } else {
+      for (let index = 0; index < FAN_LIMIT; index++) {
+        for (const k of Object.values(fanKeys(index))) keys.add(k);
+        keys.add(`F${index}Md`);
+      }
+    }
+    for (const sensor of this.sensorSpecs) keys.add(sensor.key);
+    return Array.from(keys);
   }
 
   // Fan discovery -----------------------------------------------------------
   discoverFans(values) {
-    const probes = [];
-    for (let index = 0; index < FAN_LIMIT; index++) {
-      const keys = fanKeys(index);
-      probes.push({ index, keys });
-    }
+    const probes = this.smcTable && this.smcTable.fans.length > 0
+      ? this.smcTable.fans.map((f) => ({
+          index: f.index,
+          keys: { ...fanKeys(f.index), mode: f.keys.mode },
+          types: f.types || {},
+        }))
+      : Array.from({ length: FAN_LIMIT }, (_, index) => ({
+          index,
+          keys: { ...fanKeys(index), mode: `F${index}Md` },
+          types: {},
+        }));
 
     const found = [];
     for (const probe of probes) {
-      const min = decodeFan(values[probe.keys.min]?.hex);
-      const max = decodeFan(values[probe.keys.max]?.hex);
+      const types = {
+        actual: probe.types.actual || 'fpe2',
+        min: probe.types.min || 'fpe2',
+        max: probe.types.max || 'fpe2',
+        target: probe.types.target || 'fpe2',
+        mode: probe.types.mode || 'ui8',
+      };
+      const min = decodeFanByType(values[probe.keys.min]?.hex, types.min);
+      const max = decodeFanByType(values[probe.keys.max]?.hex, types.max);
       if (min == null || max == null || !(max > min)) continue;
 
-      const actual = decodeFan(values[probe.keys.actual]?.hex);
-      const target = decodeFan(values[probe.keys.target]?.hex);
+      const actual = decodeFanByType(values[probe.keys.actual]?.hex, types.actual);
+      const target = decodeFanByType(values[probe.keys.target]?.hex, types.target);
       found.push({
         index: probe.index,
         name: found.length === 0 ? 'Left side' : found.length === 1 ? 'Right side' : `Fan ${found.length + 1}`,
         keys: probe.keys,
+        types,
+        targetType: types.target,
+        modeType: types.mode,
+        targetTypeVerified: Boolean(probe.types.target),
         min: Math.round(min),
         max: Math.round(max),
         actual: actual == null ? null : Math.round(actual),
         target: target == null ? null : Math.round(target),
         initialTarget: target == null ? null : Math.round(target),
         control: { mode: 'auto', rpm: null, sensor: null, start: null, maxTemp: null, note: null },
-        writable: target != null,
+        writable: target != null && encodeFanByType(Math.round(min), types.target) != null,
         missedReads: 0,
         lastWritten: null,
       });
@@ -142,7 +210,7 @@ class Engine extends EventEmitter {
       this.notice = 'Expected fan keys (FNum, min, max, target) are missing or incomplete. Staying in read-only monitoring mode.';
     } else if (found.every((f) => !f.writable)) {
       this.mode = 'monitor';
-      this.notice = 'Fan target keys could not be read-verified. Staying in read-only monitoring mode.';
+      this.notice = 'Fan target keys could not be read-verified or encoded safely. Staying in read-only monitoring mode.';
     }
     return found;
   }
@@ -169,7 +237,7 @@ class Engine extends EventEmitter {
       }
       const keys = [];
       for (const fan of this.fans) keys.push(...Object.values(fan.keys));
-      for (const sensor of SENSOR_TABLE) keys.push(sensor.key);
+      for (const sensor of this.sensorSpecs) keys.push(sensor.key);
       keys.push('FS! ');
 
       const values = await this.link.read(keys);
@@ -181,7 +249,7 @@ class Engine extends EventEmitter {
       await this.applyControls(values);
 
       this.consecutiveFailures = 0;
-      if (this.mode === 'monitor') {
+      if (this.mode === 'monitor' && this.capabilityTier === 'control-capable') {
         this.mode = this.link.name === 'simulator' ? 'simulator' : 'hardware';
         if (!this.hot) this.notice = null;
       }
@@ -218,17 +286,19 @@ class Engine extends EventEmitter {
       if (this.initialForceMask === null) this.initialForceMask = this.forceMask;
     }
     for (const fan of this.fans) {
-      const min = decodeFan(values[fan.keys.min]?.hex);
-      const max = decodeFan(values[fan.keys.max]?.hex);
-      const actual = decodeFan(values[fan.keys.actual]?.hex);
-      const target = decodeFan(values[fan.keys.target]?.hex);
+      const types = fan.types || {};
+      const min = decodeFanByType(values[fan.keys.min]?.hex, types.min || 'fpe2');
+      const max = decodeFanByType(values[fan.keys.max]?.hex, types.max || 'fpe2');
+      const actual = decodeFanByType(values[fan.keys.actual]?.hex, types.actual || 'fpe2');
+      const target = decodeFanByType(values[fan.keys.target]?.hex, types.target || 'fpe2');
 
       if (min != null) fan.min = Math.round(min);
       if (max != null) fan.max = Math.round(max);
       fan.actual = actual == null ? null : Math.round(actual);
       fan.target = target == null ? null : Math.round(target);
 
-      const readable = min != null && max != null && target != null && fanLimitsKnown(fan);
+      const encodable = encodeFanByType(fan.min, fan.targetType || 'fpe2') != null;
+      const readable = min != null && max != null && target != null && encodable && fanLimitsKnown(fan);
       if (readable) {
         anyReadableFan = true;
         fan.missedReads = 0;
@@ -245,8 +315,8 @@ class Engine extends EventEmitter {
     // Sensor list: only keys that answered, plus the computed CPU average.
     const list = [];
     let averagePlaced = false;
-    for (const sensor of SENSOR_TABLE) {
-      const value = decodeTemp(values[sensor.key]?.hex);
+    for (const sensor of this.sensorSpecs) {
+      const value = decodeTempByType(values[sensor.key]?.hex, sensor.type || 'sp78');
       if (!sensorUsable(value)) continue;
 
       if (!averagePlaced && sensor.key.startsWith('TC')) {
@@ -282,7 +352,8 @@ class Engine extends EventEmitter {
   }
 
   cpuAverage(values) {
-    const temps = CPU_CORE_KEYS.map((key) => decodeTemp(values[key]?.hex)).filter(sensorUsable);
+    const specMap = new Map(this.sensorSpecs.map((s) => [s.key, s.type || 'sp78']));
+    const temps = CPU_CORE_KEYS.map((key) => decodeTempByType(values[key]?.hex, specMap.get(key) || 'sp78')).filter(sensorUsable);
     if (temps.length === 0) return null;
     return temps.reduce((a, b) => a + b, 0) / temps.length;
   }
@@ -303,13 +374,28 @@ class Engine extends EventEmitter {
   // bit is set just before a speed is written and cleared when the fan goes
   // back to Auto, so the firmware always owns a fan we are not holding.
   async holdFan(fan) {
-    if (this.forceMask == null) return true; // model without the force key
-    const bit = 1 << fan.index;
-    if ((this.forceMask & bit) !== 0) return true;
-    const next = this.forceMask | bit;
+    if (this.modeStrategy === 'none') return false;
+    if (this.modeStrategy === 'force-mask') {
+      if (this.forceMask == null) return false;
+      const bit = 1 << fan.index;
+      if ((this.forceMask & bit) !== 0) return true;
+      const op = buildHoldWrite('force-mask', fan.index, this.forceMask);
+      if (!op) return false;
+      try {
+        await this.link.write(op.key, op.hex);
+        this.forceMask = op.nextMask;
+        this.everForced = true;
+        this.safetyLog('force', `fan ${fan.index}: the chip was told to follow our speed`);
+        return true;
+      } catch (err) {
+        this.safetyLog('force-failed', `fan ${fan.index}: ${err.message}`);
+        return false;
+      }
+    }
+    const op = buildHoldWrite(this.modeStrategy, fan.index, this.forceMask, fan.modeType);
+    if (!op) return false;
     try {
-      await this.link.write('FS! ', next.toString(16).padStart(4, '0'));
-      this.forceMask = next;
+      await this.link.write(op.key, op.hex);
       this.everForced = true;
       this.safetyLog('force', `fan ${fan.index}: the chip was told to follow our speed`);
       return true;
@@ -320,14 +406,28 @@ class Engine extends EventEmitter {
   }
 
   async releaseFan(fan) {
-    if (this.forceMask == null) return true;
-    const bit = 1 << fan.index;
-    const originalBit = (this.initialForceMask ?? 0) & bit;
-    if ((this.forceMask & bit) === originalBit) return true;
-    const next = (this.forceMask & ~bit) | originalBit;
+    if (this.modeStrategy === 'none') return true;
+    if (this.modeStrategy === 'force-mask') {
+      if (this.forceMask == null) return true;
+      const bit = 1 << fan.index;
+      const originalBit = (this.initialForceMask ?? 0) & bit;
+      if ((this.forceMask & bit) === originalBit) return true;
+      const op = buildReleaseWrite('force-mask', fan.index, this.forceMask, this.initialForceMask ?? 0);
+      if (!op) return false;
+      try {
+        await this.link.write(op.key, op.hex);
+        this.forceMask = op.nextMask;
+        this.safetyLog('release', `fan ${fan.index}: the firmware owns the fan again`);
+        return true;
+      } catch (err) {
+        this.safetyLog('release-failed', `fan ${fan.index}: ${err.message}`);
+        return false;
+      }
+    }
+    const op = buildReleaseWrite(this.modeStrategy, fan.index, this.forceMask, this.initialForceMask ?? 0, fan.modeType);
+    if (!op) return false;
     try {
-      await this.link.write('FS! ', next.toString(16).padStart(4, '0'));
-      this.forceMask = next;
+      await this.link.write(op.key, op.hex);
       this.safetyLog('release', `fan ${fan.index}: the firmware owns the fan again`);
       return true;
     } catch (err) {
@@ -416,7 +516,8 @@ class Engine extends EventEmitter {
       if (previous != null && Math.abs(targetRpm - previous) < WRITE_THRESHOLD_RPM && chipMatches) continue;
 
       try {
-        await this.link.write(fan.keys.target, encodeFan(targetRpm));
+        const hex = await this.encodeTargetForFan(fan, targetRpm);
+        await this.link.write(fan.keys.target, hex);
         fan.lastWritten = targetRpm;
         this.stats.writes += 1;
         if (!holdBelowAuto) await this.releaseFan(fan);
@@ -485,7 +586,8 @@ class Engine extends EventEmitter {
     if (fanLimitsKnown(fan)) {
       const target = this.restoreTargetRpm(fan);
       try {
-        await this.link.write(fan.keys.target, encodeFan(target));
+        const hex = await this.encodeTargetForFan(fan, target);
+        await this.link.write(fan.keys.target, hex);
         fan.lastWritten = target;
         this.stats.writes += 1;
       } catch (err) {
@@ -510,7 +612,8 @@ class Engine extends EventEmitter {
       }
       const target = this.restoreTargetRpm(fan);
       try {
-        await this.link.write(fan.keys.target, encodeFan(target));
+        const hex = await this.encodeTargetForFan(fan, target);
+        await this.link.write(fan.keys.target, hex);
         this.setAutoLocal(fan, null);
         await this.releaseFan(fan);
         this.stats.writes += 1;
@@ -528,6 +631,24 @@ class Engine extends EventEmitter {
     return this.link.name === 'simulator' || Boolean(this.link.backend);
   }
 
+  async encodeTargetForFan(fan, rpm) {
+    if (!fan.targetTypeVerified && typeof this.link.keyInfo === 'function') {
+      try {
+        const info = await this.link.keyInfo(fan.keys.target);
+        if (info && info.type) fan.targetType = normalizeType(info.type);
+        fan.targetTypeVerified = true;
+      } catch {
+        // Keep discovered type if keyInfo is unavailable.
+      }
+    }
+    const hex = encodeFanByType(rpm, fan.targetType || 'fpe2');
+    if (!hex) {
+      fan.writable = false;
+      throw new Error(`unsupported SMC target type "${fan.targetType || 'unknown'}"`);
+    }
+    return hex;
+  }
+
   async setConstant(index, rpm) {
     return this.enqueue(async () => {
       const fan = this.findFan(index);
@@ -535,6 +656,11 @@ class Engine extends EventEmitter {
       if (!this.backendIdentified()) {
         this.safetyLog('write-refused', `fan ${index}: no SMC backend identified`);
         return { ok: false, error: 'no SMC backend is identified, so nothing is written' };
+      }
+      if (this.capabilityTier !== 'control-capable') {
+        const why = this.capabilityReasons[0] || 'this machine is in read-only monitoring mode';
+        this.safetyLog('write-refused', `fan ${index}: ${why}`);
+        return { ok: false, error: why };
       }
       const hot = this.hotRefusal();
       if (hot) return { ok: false, error: hot };
@@ -557,7 +683,8 @@ class Engine extends EventEmitter {
       }
 
       try {
-        await this.link.write(fan.keys.target, encodeFan(targetRpm));
+        const hex = await this.encodeTargetForFan(fan, targetRpm);
+        await this.link.write(fan.keys.target, hex);
         fan.control = {
           mode: 'constant',
           rpm: targetRpm,
@@ -592,6 +719,11 @@ class Engine extends EventEmitter {
         this.safetyLog('write-refused', `fan ${index}: no SMC backend identified`);
         return { ok: false, error: 'no SMC backend is identified, so nothing is written' };
       }
+      if (this.capabilityTier !== 'control-capable') {
+        const why = this.capabilityReasons[0] || 'this machine is in read-only monitoring mode';
+        this.safetyLog('write-refused', `fan ${index}: ${why}`);
+        return { ok: false, error: why };
+      }
       const hot = this.hotRefusal();
       if (hot) return { ok: false, error: hot };
       if (!this.readingIsFresh()) {
@@ -618,7 +750,8 @@ class Engine extends EventEmitter {
       }
 
       try {
-        await this.link.write(fan.keys.target, encodeFan(targetRpm));
+        const hex = await this.encodeTargetForFan(fan, targetRpm);
+        await this.link.write(fan.keys.target, hex);
         fan.control = {
           mode: 'sensor',
           rpm: null,
@@ -653,7 +786,11 @@ class Engine extends EventEmitter {
           continue;
         }
         try {
-          await this.link.write(fan.keys.target, encodeFan(target));
+          const hex = await this.encodeTargetForFan(fan, target);
+          await this.link.write(fan.keys.target, hex);
+          if (this.modeStrategy === 'fan-mode-key') {
+            await this.releaseFan(fan);
+          }
           this.setAutoLocal(fan, null);
           notes.push(`fan ${fan.index}: back on Auto`);
         } catch (err) {
@@ -685,6 +822,10 @@ class Engine extends EventEmitter {
   snapshot() {
     return {
       mode: this.mode,
+      tier: this.capabilityTier,
+      tierReasons: this.capabilityReasons,
+      strategy: this.modeStrategy,
+      modelProfile: this.modelProfile,
       ready: this.ready,
       at: Date.now(),
       uptimeMs: Date.now() - this.startedAt,

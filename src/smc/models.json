@@ -1,0 +1,10 @@
+{
+  "MacBookPro11,4": {
+    "status": "verified-control",
+    "years": "2015",
+    "notes": "15-inch Retina (Mid 2015); 2 fans (fpe2), FS! bitmask mode.",
+    "quirks": "Idle FS! is 0x0003 with F0Tg=2274 / F1Tg=2105; Auto-restore writes back original FS! and F<n>Tg.",
+    "testedDriver": "MacHALDriver.sys 6.200.6.0 (5.1.0.0)",
+    "testedBy": "maintainer"
+  }
+}

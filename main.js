@@ -520,6 +520,11 @@ async function deletePreset(id) {
 // fans were left on one.
 async function restoreSavedControls() {
   if (!engine || engine.fans.length === 0) return;
+  if (engine.mode !== 'simulator' && engine.modelProfile && engine.modelProfile.status !== 'verified-control') {
+    log('skipping automatic fan writes on startup for unverified model; explicit user action required');
+    sendPresets();
+    return;
+  }
   const custom = Array.isArray(settings.custom) ? settings.custom : [];
   if (custom.length > 0) {
     const notes = await applyControls(custom);
