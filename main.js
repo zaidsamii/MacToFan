@@ -3,10 +3,11 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain, nativeImage, Tray, Menu, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeImage, Tray, Menu, powerMonitor, clipboard, dialog } = require('electron');
 const { Engine } = require('./src/engine');
 const { HardwareLink } = require('./src/smc/hardware-link');
 const { SimulatorLink } = require('./src/smc/simulator-link');
+const { runDiagnose } = require('./src/diagnose');
 const { drawIcon } = require('./src/icon');
 const presets = require('./src/presets');
 const store = require('./src/store');
@@ -243,6 +244,23 @@ function buildTrayMenu() {
     { label: 'Fan presets:', enabled: false },
     ...presetItems,
     { type: 'separator' },
+    {
+      label: 'Copy Diagnose Report',
+      click: async () => {
+        try {
+          const report = await runDiagnose();
+          clipboard.writeText(report);
+          dialog.showMessageBox({
+            type: 'info',
+            title: 'MacToFan Diagnose',
+            message: 'Read-only diagnose report copied to clipboard.',
+            detail: report,
+          });
+        } catch (err) {
+          log(`diagnose failed: ${err.message}`);
+        }
+      },
+    },
     { label: 'Quit', click: () => shutdown('tray menu') },
   ]);
 }

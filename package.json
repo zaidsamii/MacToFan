@@ -17,7 +17,8 @@
     "install-app": "node scripts/install-shortcut.js",
     "uninstall-app": "node scripts/install-shortcut.js --uninstall",
     "hardware-test": "node scripts/hardware-test.js",
-    "probe": "node scripts/smc-probe.js"
+    "probe": "node scripts/smc-probe.js",
+    "diagnose": "node scripts/diagnose.js"
   },
   "devDependencies": {
     "electron": "^45.5.0",
