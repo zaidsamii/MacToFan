@@ -26,6 +26,11 @@ const DEFAULTS = {
   tray: {
     minimizeToTray: false,
   },
+  smartAuto: {
+    version: 1,
+    profile: 'balanced',
+    overrides: {},
+  },
 };
 
 function isPlainObject(value) {
@@ -40,6 +45,7 @@ function mergeWithDefaults(parsed) {
     activePresetId: typeof safe.activePresetId === 'string' ? safe.activePresetId : DEFAULTS.activePresetId,
     custom: safe.custom !== undefined ? safe.custom : DEFAULTS.custom,
     presets: Array.isArray(safe.presets) ? safe.presets : [],
+    smartAuto: isPlainObject(safe.smartAuto) ? safe.smartAuto : { ...DEFAULTS.smartAuto },
   };
   for (const group of ['general', 'sensors', 'tray']) {
     const groupValue = isPlainObject(safe[group]) ? safe[group] : {};

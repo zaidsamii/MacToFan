@@ -99,6 +99,28 @@
 
     <div id="notice" class="notice" hidden></div>
 
+    <div id="smartAutoBar" class="smart-auto-bar" hidden>
+      <div class="smart-auto-row">
+        <span id="smartAutoStatus" class="smart-auto-status">Smart Auto ready</span>
+        <label class="smart-auto-profile-label" for="smartAutoProfile">Profile:</label>
+        <select id="smartAutoProfile" class="smart-auto-profile" aria-label="Smart Auto profile">
+          <option value="quiet">Quiet</option>
+          <option value="balanced">Balanced</option>
+          <option value="performance">Performance</option>
+        </select>
+        <details id="smartAutoAdvanced" class="smart-auto-advanced">
+          <summary>Advanced</summary>
+          <div class="smart-auto-adv-grid">
+            <label>Warn °C <input id="saWarnC" type="number" min="40" max="85" step="1"></label>
+            <label>Critical °C <input id="saCritC" type="number" min="50" max="90" step="1"></label>
+            <label>Curve (T:%,...) <input id="saCurve" type="text" placeholder="50:0,60:20,70:45,80:75,90:100"></label>
+            <label>Sensors (comma keys) <input id="saSensors" type="text" placeholder="auto (cpu/gpu/die)"></label>
+            <button id="saApplyAdv" type="button" class="footer-button">Apply</button>
+          </div>
+        </details>
+      </div>
+    </div>
+
     <div class="panes">
       <section class="pane pane-fans">
         <table class="grid fan-grid">

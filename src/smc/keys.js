@@ -164,6 +164,19 @@ function decodeFanId(hex) {
   return text;
 }
 
+function sensorCategory(key) {
+  if (typeof key !== 'string' || key.length < 2) return 'other';
+  if (key.startsWith('TC')) return 'cpu';
+  if (key.startsWith('TG')) return 'gpu';
+  if (key.startsWith('TD') || key.startsWith('TP')) return 'die';
+  if (key.startsWith('TB')) return 'battery';
+  if (key.startsWith('TA')) return 'ambient';
+  if (key.startsWith('TH')) return 'storage';
+  if (key.startsWith('TS') || key.startsWith('Ts') || key.startsWith('Tp')) return 'skin';
+  if (key.startsWith('TM')) return 'memory';
+  return 'other';
+}
+
 module.exports = {
   FAN_LIMIT,
   SENSOR_TABLE,
@@ -173,6 +186,7 @@ module.exports = {
   encodeFan,
   decodeTemp,
   decodeFanId,
+  sensorCategory,
   normalizeType,
   isSupportedType,
   decodeValue,

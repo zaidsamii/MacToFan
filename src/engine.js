@@ -10,11 +10,14 @@ const {
   encodeFanByType,
   decodeTempByType,
   decodeFanId,
+  sensorCategory,
   normalizeType,
 } = require('./smc/keys');
 const { discoverSmcTable } = require('./smc/discovery');
 const { selectModeStrategy, buildHoldWrite, buildReleaseWrite } = require('./smc/strategies');
 const { computeCapabilityTier, getModelProfile } = require('./smc/models');
+const { createSmartAuto } = require('./smart-auto');
+const { resolveProfileConfig, ALGORITHM_VERSION } = require('./smart-auto-config');
 const {
   fanLimitsKnown,
   checkTarget,
@@ -66,6 +69,9 @@ class Engine extends EventEmitter {
     this.modeStrategy = 'none';
     this.capabilityTier = 'unsupported';
     this.capabilityReasons = [];
+    this.smartAuto = null;
+    this.smartAutoConfig = { version: ALGORITHM_VERSION, profile: 'balanced', overrides: {} };
+    this.smartAutoStatus = null;
     this.smoothedSensors = new Map();
     this.lastRestartAt = 0;
     this.restartAttempts = 0;
@@ -456,7 +462,104 @@ class Engine extends EventEmitter {
   }
 
   // Controls ----------------------------------------------------------------
+  enableSmartAuto(spec = {}) {
+    const profile = typeof spec.profile === 'string' ? spec.profile : 'balanced';
+    const overrides = spec.overrides && typeof spec.overrides === 'object' ? spec.overrides : {};
+    this.smartAutoConfig = { version: ALGORITHM_VERSION, profile, overrides };
+    const cfg = resolveProfileConfig(profile, overrides);
+    if (this.smartAuto) {
+      this.smartAuto.setConfig(cfg);
+    } else {
+      this.smartAuto = createSmartAuto(cfg);
+    }
+  }
+
+  disableSmartAuto() {
+    this.smartAuto = null;
+    this.smartAutoStatus = null;
+  }
+
+  async applySmartAuto() {
+    const now = Date.now();
+    const sensors = this.sensors
+      .filter((s) => s.key !== 'cpu-average' && Number.isFinite(s.value))
+      .map((s) => ({
+        id: s.key,
+        tempC: s.value,
+        ts: this.lastGoodPollAt || now,
+        category: sensorCategory(s.key),
+      }));
+    const fans = this.fans.map((f) => ({
+      id: f.index,
+      minRpm: f.min,
+      maxRpm: f.max,
+      currentRpm: f.actual ?? f.min,
+    }));
+
+    const decision = this.smartAuto.step({
+      now,
+      sensors,
+      fans,
+      canReleaseToAuto: this.modeStrategy !== 'none',
+    });
+    this.smartAutoStatus = decision.status;
+
+    if (
+      this.mode === 'monitor' ||
+      (this.capabilityTier !== 'control-capable' && this.capabilityTier !== 'control-capable (self-tested)')
+    ) {
+      return;
+    }
+
+    if (decision.mode === 'auto') {
+      for (const fan of this.fans) {
+        const fanForced = this.forceMask != null && (this.forceMask & (1 << fan.index)) !== 0;
+        if (fan.lastWritten != null || fanForced) {
+          await this.returnToAuto(fan, 'Smart Auto idle handoff');
+        }
+      }
+      return;
+    }
+
+    for (const fan of this.fans) {
+      if (!fan.writable || !fanLimitsKnown(fan)) {
+        await this.returnToAuto(fan, 'fan limits are unknown, so it was given back to Auto');
+        continue;
+      }
+      const wanted = decision.rpmPerFan[fan.index];
+      if (!Number.isFinite(wanted)) continue;
+      const check = checkTarget(fan, wanted);
+      if (!check.ok) continue;
+      const maxHeld = heldMaxRpm(fan);
+      const targetRpm = Math.min(check.rpm, maxHeld ?? check.rpm);
+      if (fan.lastWritten != null && Math.abs(targetRpm - fan.lastWritten) < 1) continue;
+
+      if (!(await this.holdFan(fan))) {
+        await this.returnToAuto(fan, 'the chip would not let the app take the fan');
+        continue;
+      }
+      try {
+        const hex = await this.encodeTargetForFan(fan, targetRpm);
+        await this.link.write(fan.keys.target, hex);
+        fan.lastWritten = targetRpm;
+        this.stats.writes += 1;
+      } catch (err) {
+        const reason = `Smart Auto write failed (${err.message}); staying in read-only monitoring mode`;
+        await this.returnToAuto(fan, reason);
+        this.capabilityTier = 'monitoring-only';
+        this.capabilityReasons = [reason];
+        this.mode = 'monitor';
+        this.notice = reason;
+        return;
+      }
+    }
+  }
+
   async applyControls(values) {
+    if (this.smartAuto) {
+      await this.applySmartAuto();
+      return;
+    }
     if (this.mode === 'monitor') return;
 
     this.applyHeatRule();
@@ -828,6 +931,11 @@ class Engine extends EventEmitter {
       tierReasons: this.capabilityReasons,
       strategy: this.modeStrategy,
       modelProfile: this.modelProfile,
+      smartAuto: {
+        active: Boolean(this.smartAuto),
+        status: this.smartAutoStatus,
+        config: this.smartAutoConfig,
+      },
       ready: this.ready,
       at: Date.now(),
       uptimeMs: Date.now() - this.startedAt,

@@ -428,6 +428,7 @@ async function applyControls(plan) {
 async function applyPresetById(id) {
   if (id === 'custom') {
     if (!engine || engine.fans.length === 0) return { ok: false, error: 'There is no fan to control.' };
+    engine.disableSmartAuto();
     const notes = lastCustomControls ? await applyControls(lastCustomControls) : [];
     const currentPreset = findPreset(settings.activePresetId || 'auto');
     if (!currentPreset || presets.matches(currentPreset, currentControls(), engine.snapshot())) {
@@ -441,6 +442,16 @@ async function applyPresetById(id) {
   if (!preset) return { ok: false, error: 'That preset does not exist.' };
   if (!engine || engine.fans.length === 0) return { ok: false, error: 'There is no fan to control.' };
 
+  if (preset.id === 'automatic') {
+    const sa = presets.normalizeSmartAuto(settings.smartAuto);
+    engine.enableSmartAuto(sa);
+    settings.activePresetId = 'automatic';
+    await engine.poll();
+    persistPresets();
+    return { ok: true, notes: [], state: computePresetState() };
+  }
+
+  engine.disableSmartAuto();
   const notes = await applyControls(presets.planFor(preset, engine.snapshot()));
   if (notes.length === 0) {
     settings.activePresetId = preset.id;
@@ -530,19 +541,32 @@ async function restoreSavedControls() {
 function registerIpc() {
   ipcMain.handle('engine:snapshot', () => (engine ? engine.snapshot() : null));
   ipcMain.handle('engine:auto', async (_event, index) => {
+    engine.disableSmartAuto();
     const result = await engine.setAuto(index);
     persistPresets();
     return result;
   });
   ipcMain.handle('engine:constant', async (_event, index, rpm) => {
+    engine.disableSmartAuto();
     const result = await engine.setConstant(index, rpm);
     persistPresets();
     return result;
   });
   ipcMain.handle('engine:sensor', async (_event, index, key, start, maxTemp) => {
+    engine.disableSmartAuto();
     const result = await engine.setSensorMode(index, key, start, maxTemp);
     persistPresets();
     return result;
+  });
+  ipcMain.handle('smart-auto:update', async (_event, patch) => {
+    const next = presets.normalizeSmartAuto({ ...(settings.smartAuto || {}), ...(patch || {}) });
+    settings.smartAuto = { version: next.version, profile: next.profile, overrides: next.overrides };
+    saveSettings();
+    if (engine && (engine.smartAuto || settings.activePresetId === 'automatic')) {
+      engine.enableSmartAuto(settings.smartAuto);
+      await engine.poll();
+    }
+    return settings.smartAuto;
   });
   ipcMain.handle('engine:selftest', async () => {
     if (!engine) return { ok: false, reason: 'Engine is not running.' };

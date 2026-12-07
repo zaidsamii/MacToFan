@@ -300,6 +300,43 @@ select:focus-visible {
   display: none;
 }
 
+.smart-auto-bar {
+  padding: 5px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 11.5px;
+}
+
+.smart-auto-bar[hidden] {
+  display: none;
+}
+
+.smart-auto-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.smart-auto-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.smart-auto-adv-grid {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.smart-auto-adv-grid input {
+  width: 90px;
+}
+
 /* Main split view --------------------------------------------------------- */
 
 .panes {

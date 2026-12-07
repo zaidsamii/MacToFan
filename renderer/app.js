@@ -325,6 +325,19 @@ function render(snapshot) {
   els.notice.hidden = !snapshot.notice;
   els.notice.textContent = snapshot.notice || '';
 
+  const smartAutoBar = document.getElementById('smartAutoBar');
+  const smartAutoStatus = document.getElementById('smartAutoStatus');
+  const smartAutoProfile = document.getElementById('smartAutoProfile');
+  if (smartAutoBar && snapshot.smartAuto) {
+    smartAutoBar.hidden = !snapshot.smartAuto.active;
+    if (snapshot.smartAuto.active) {
+      if (smartAutoStatus) smartAutoStatus.textContent = snapshot.smartAuto.status || 'Smart Auto active';
+      if (smartAutoProfile && snapshot.smartAuto.config && document.activeElement !== smartAutoProfile) {
+        smartAutoProfile.value = snapshot.smartAuto.config.profile || 'balanced';
+      }
+    }
+  }
+
   const nextFanSignature = fans.map((fan) => `${fan.index}:${fan.writable}`).join('|');
   if (nextFanSignature !== fanSignature) {
     fanSignature = nextFanSignature;
@@ -930,6 +943,34 @@ if (btnSelfTest) {
       btnSelfTest.disabled = false;
       btnSelfTest.textContent = prev;
     }
+  });
+}
+
+const smartAutoProfileEl = document.getElementById('smartAutoProfile');
+if (smartAutoProfileEl) {
+  smartAutoProfileEl.addEventListener('change', async () => {
+    await window.smr.updateSmartAuto({ profile: smartAutoProfileEl.value });
+  });
+}
+
+const saApplyAdv = document.getElementById('saApplyAdv');
+if (saApplyAdv) {
+  saApplyAdv.addEventListener('click', async () => {
+    const overrides = {};
+    const warnVal = Number(document.getElementById('saWarnC')?.value);
+    const critVal = Number(document.getElementById('saCritC')?.value);
+    if (Number.isFinite(warnVal) && warnVal > 0) overrides.warnC = warnVal;
+    if (Number.isFinite(critVal) && critVal > 0) overrides.criticalC = critVal;
+    const curveRaw = (document.getElementById('saCurve')?.value || '').trim();
+    if (curveRaw) {
+      const pts = curveRaw.split(',').map((pair) => pair.split(':').map(Number)).filter((p) => p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+      if (pts.length >= 2) overrides.curve = pts;
+    }
+    const sensorsRaw = (document.getElementById('saSensors')?.value || '').trim();
+    if (sensorsRaw) {
+      overrides.chosenSensors = sensorsRaw.split(',').map((s) => s.trim()).filter(Boolean);
+    }
+    await window.smr.updateSmartAuto({ overrides });
   });
 }
 

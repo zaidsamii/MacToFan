@@ -1,17 +1,37 @@
 'use strict';
 
 const { heldMaxRpm } = require('./safety');
+const { ALGORITHM_VERSION, profiles, mergeConfig, defaultConfig } = require('./smart-auto-config');
 
-// Presets are a stored control choice for every fan. The two built-in presets
+// Presets are a stored control choice for every fan. The built-in presets
 // are made here, never stored, so they can never be renamed or deleted by
 // accident. A user preset keeps the control of each fan at the moment it was
 // saved.
 
 const BUILTINS = [
   { id: 'auto', name: 'Default Mac', builtin: true },
-  { id: 'automatic', name: 'Automatic', builtin: true },
+  {
+    id: 'automatic',
+    name: 'Automatic',
+    builtin: true,
+    smartAuto: { version: ALGORITHM_VERSION, profile: 'balanced', overrides: {} },
+  },
   { id: 'full', name: 'Full blast', builtin: true },
 ];
+
+function normalizeSmartAuto(raw) {
+  const safe = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const profile = typeof safe.profile === 'string' && profiles[safe.profile] ? safe.profile : 'balanced';
+  const overrides = safe.overrides && typeof safe.overrides === 'object' && !Array.isArray(safe.overrides)
+    ? safe.overrides
+    : {};
+  return {
+    version: ALGORITHM_VERSION,
+    profile,
+    overrides,
+    resolved: mergeConfig(mergeConfig(defaultConfig, profiles[profile]), overrides),
+  };
+}
 
 const MODES = ['auto', 'constant', 'sensor'];
 const MAX_NAME = 40;
@@ -145,6 +165,7 @@ module.exports = {
   cleanName,
   isBuiltinId,
   normalizeFan,
+  normalizeSmartAuto,
   capture,
   sameControls,
   planFor,
