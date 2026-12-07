@@ -154,6 +154,16 @@ const SENSOR_TABLE = [
 
 const CPU_CORE_KEYS = ['TC0C', 'TC1C', 'TC2C', 'TC3C'];
 
+function decodeFanId(hex) {
+  if (typeof hex !== 'string' || hex.length < 4) return null;
+  const bytes = Buffer.from(hex, 'hex');
+  // F<n>ID on Apple SMC is either pure ASCII or a 4-byte header followed by 12-byte ASCII.
+  const slice = bytes.length >= 16 ? bytes.subarray(4, 16) : bytes;
+  const text = slice.toString('ascii').replace(/\0+/g, '').trim();
+  if (text.length < 2 || !/^[\x20-\x7e]+$/.test(text)) return null;
+  return text;
+}
+
 module.exports = {
   FAN_LIMIT,
   SENSOR_TABLE,
@@ -162,6 +172,7 @@ module.exports = {
   decodeFan,
   encodeFan,
   decodeTemp,
+  decodeFanId,
   normalizeType,
   isSupportedType,
   decodeValue,

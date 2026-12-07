@@ -64,11 +64,24 @@ function sameControls(a, b) {
   return a.every((fan, position) => sameFan(fan, b[position]));
 }
 
+function defaultSensorKey(sensors) {
+  if (!Array.isArray(sensors) || sensors.length === 0) return null;
+  const byPref =
+    sensors.find((s) => s.key === 'TC0P') ||
+    sensors.find((s) => s.key === 'cpu-average') ||
+    sensors
+      .filter((s) => typeof s.key === 'string' && s.key.startsWith('TC') && Number.isFinite(s.value))
+      .sort((a, b) => b.value - a.value)[0] ||
+    sensors[0];
+  return byPref ? byPref.key : null;
+}
+
 // What a preset means for the fans that are on this machine right now. The
 // built-in presets are worked out from the fan ranges, so they stay right on
 // any model.
 function planFor(preset, snapshot) {
   const fans = (snapshot && snapshot.fans) || [];
+  const sensors = (snapshot && snapshot.sensors) || [];
   if (preset.id === 'auto' || preset.id === 'automatic') {
     return fans.map((fan) => ({ index: fan.index, mode: 'auto', rpm: null, sensor: null, start: null, maxTemp: null }));
   }
@@ -82,7 +95,23 @@ function planFor(preset, snapshot) {
       maxTemp: null,
     }));
   }
-  return (preset.fans || []).map((fan) => ({ ...fan }));
+  const savedByIndex = new Map((preset.fans || []).map((f) => [f.index, f]));
+  const availableSensors = new Set(sensors.map((s) => s.key));
+  return fans.map((fan) => {
+    const saved = savedByIndex.get(fan.index);
+    if (!saved) {
+      return { index: fan.index, mode: 'auto', rpm: null, sensor: null, start: null, maxTemp: null };
+    }
+    const normalized = normalizeFan({ index: fan.index, control: saved });
+    if (normalized.mode === 'sensor' && sensors.length > 0 && !availableSensors.has(normalized.sensor)) {
+      const fallback = defaultSensorKey(sensors);
+      if (fallback) {
+        return { ...normalized, sensor: fallback, fallbackFrom: normalized.sensor };
+      }
+      return { index: fan.index, mode: 'auto', rpm: null, sensor: null, start: null, maxTemp: null };
+    }
+    return normalized;
+  });
 }
 
 function matches(preset, controls, snapshot) {

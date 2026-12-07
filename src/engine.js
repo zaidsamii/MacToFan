@@ -9,6 +9,7 @@ const {
   decodeFanByType,
   encodeFanByType,
   decodeTempByType,
+  decodeFanId,
   normalizeType,
 } = require('./smc/keys');
 const { discoverSmcTable } = require('./smc/discovery');
@@ -184,9 +185,10 @@ class Engine extends EventEmitter {
 
       const actual = decodeFanByType(values[probe.keys.actual]?.hex, types.actual);
       const target = decodeFanByType(values[probe.keys.target]?.hex, types.target);
+      const label = decodeFanId(values[probe.keys.id || `F${probe.index}ID`]?.hex);
       found.push({
         index: probe.index,
-        name: found.length === 0 ? 'Left side' : found.length === 1 ? 'Right side' : `Fan ${found.length + 1}`,
+        name: label || `Fan ${found.length + 1}`,
         keys: probe.keys,
         types,
         targetType: types.target,

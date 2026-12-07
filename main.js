@@ -9,6 +9,7 @@ const { HardwareLink } = require('./src/smc/hardware-link');
 const { SimulatorLink } = require('./src/smc/simulator-link');
 const { runDiagnose } = require('./src/diagnose');
 const { runFanControlSelfTest } = require('./src/fan-test');
+const { buildTrayTemplate } = require('./src/tray');
 const { drawIcon } = require('./src/icon');
 const presets = require('./src/presets');
 const store = require('./src/store');
@@ -218,36 +219,15 @@ function trayLabel() {
 function buildTrayMenu() {
   const state = computePresetState();
   const snapshot = engine ? engine.snapshot() : { fans: [] };
-  const fanItems = snapshot.fans.map((fan) => {
-    const modeLabel =
-      fan.control.mode === 'constant'
-        ? `${fan.control.rpm} RPM`
-        : fan.control.mode === 'sensor'
-          ? 'Sensor'
-          : 'Auto';
-    return {
-      label: `${fan.name}: ${fan.actual ?? '—'} RPM (${modeLabel})`,
-      enabled: false,
-    };
-  });
-  const presetItems = state.presets.map((preset) => ({
-    label: preset.name,
-    type: 'radio',
-    checked: preset.id === state.activeId,
-    click: () => {
-      applyPresetById(preset.id).catch((err) => log(`tray preset failed: ${err.message}`));
-    },
-  }));
-  return Menu.buildFromTemplate([
-    { label: 'Show MacToFan', click: showWindow },
-    ...(fanItems.length ? [{ type: 'separator' }, { label: 'Available fans:', enabled: false }, ...fanItems] : []),
-    { type: 'separator' },
-    { label: 'Fan presets:', enabled: false },
-    ...presetItems,
-    { type: 'separator' },
-    {
-      label: 'Copy Diagnose Report',
-      click: async () => {
+  return Menu.buildFromTemplate(
+    buildTrayTemplate({
+      state,
+      snapshot,
+      onShow: showWindow,
+      onPresetClick: (id) => {
+        applyPresetById(id).catch((err) => log(`tray preset failed: ${err.message}`));
+      },
+      onDiagnose: async () => {
         try {
           const report = await runDiagnose();
           clipboard.writeText(report);
@@ -261,9 +241,9 @@ function buildTrayMenu() {
           log(`diagnose failed: ${err.message}`);
         }
       },
-    },
-    { label: 'Quit', click: () => shutdown('tray menu') },
-  ]);
+      onQuit: () => shutdown('tray menu'),
+    })
+  );
 }
 
 let lastTrayTooltip = '';
@@ -424,7 +404,12 @@ function persistPresets() {
 
 async function applyControls(plan) {
   const notes = [];
+  const validIndices = new Set((engine ? engine.fans : []).map((f) => f.index));
   for (const item of plan) {
+    if (!validIndices.has(item.index)) continue;
+    if (item.fallbackFrom) {
+      notes.push(`saved sensor "${item.fallbackFrom}" is missing; using "${item.sensor}"`);
+    }
     let result;
     if (item.mode === 'constant') {
       result = await engine.setConstant(item.index, item.rpm);
