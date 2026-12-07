@@ -333,9 +333,11 @@ function render(snapshot) {
   updateFanRows(fans);
   // Before the first reading the table is not empty, it is still being filled.
   const starting = snapshot.ready === false;
+  const fanGrid = els.fanRows.closest('table');
+  if (fanGrid) fanGrid.hidden = !starting && fans.length === 0;
   els.fanEmpty.textContent = starting
     ? 'Opening the fan chip…'
-    : 'No fans were found on this computer.';
+    : 'No controllable fans detected, monitoring only';
   els.fanEmpty.hidden = fans.length > 0;
 
   const nextSensorSignature = sensors.map((sensor) => sensor.key).join('|');
@@ -344,6 +346,8 @@ function render(snapshot) {
     buildSensorRows(sensors);
   }
   updateSensorRows(sensors);
+  const sensorGrid = els.sensorRows.closest('table');
+  if (sensorGrid) sensorGrid.hidden = !starting && sensors.length === 0;
   els.sensorEmpty.textContent = starting
     ? 'Waiting for the first reading…'
     : 'No temperature sensors answered.';
@@ -726,11 +730,20 @@ function openFanDialog(index) {
   els.maxTemp.value = String(toDisplayTemp(Number.isFinite(control.maxTemp) ? control.maxTemp : 85));
 
   const sensors = (lastSnapshot && lastSnapshot.sensors) || [];
-  const preferred = control.sensor || (sensors.find((item) => item.key === 'cpu-average') || sensors[0] || {}).key || null;
-  dialogSensorKey = preferred;
+  const savedExists = control.sensor && sensors.some((item) => item.key === control.sensor);
+  const fallback =
+    sensors.find((item) => item.key === 'TC0P') ||
+    sensors.find((item) => item.key === 'cpu-average') ||
+    sensors.filter((item) => item.key.startsWith('TC') && Number.isFinite(item.value)).sort((a, b) => b.value - a.value)[0] ||
+    sensors[0] ||
+    null;
+  dialogSensorKey = savedExists ? control.sensor : (fallback ? fallback.key : null);
   renderSensorPicker();
   paintSensorButton();
   updatePreview();
+  if (control.mode === 'sensor' && control.sensor && !savedExists && fallback) {
+    els.curvePreview.textContent = `Saved sensor "${control.sensor}" is missing; using ${fallback.name}.`;
+  }
 
   els.dialogError.hidden = true;
   els.fanDialog.showModal();
