@@ -18,6 +18,9 @@ const crit = results.find((r) => r.name === 'critical-override-92C');
 const load = results.find((r) => r.name === 'sudden-full-load-then-idle');
 const noisy = results.find((r) => r.name === 'noisy-threshold-+-2C');
 
+const loadStartSec = 5;
+const loadTimeTo60AfterStep = load && load.timeTo60PercentSec != null ? load.timeTo60PercentSec - loadStartSec : null;
+
 const checks = [
   {
     name: 'critical override reaches 100% within 1 tick',
@@ -40,9 +43,14 @@ const checks = [
     measured: `${noisy?.maxStepDrop}%/s`,
   },
   {
+    name: 'no write when change is below deadband (3%)',
+    pass: noisy && noisy.writesPerMin <= 2,
+    measured: `${noisy?.writesPerMin} writes/min`,
+  },
+  {
     name: 'sudden load reaches >= 60% within 10s (not sluggish)',
-    pass: load && load.timeTo60PercentSec != null && load.timeTo60PercentSec <= 15,
-    measured: `timeTo60=${load?.timeTo60PercentSec}s, peak=${load?.peakTempC} C`,
+    pass: loadTimeTo60AfterStep != null && loadTimeTo60AfterStep <= 10,
+    measured: `timeTo60=${loadTimeTo60AfterStep}s after step, peak=${load?.peakTempC} C`,
   },
 ];
 
