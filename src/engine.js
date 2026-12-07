@@ -535,8 +535,13 @@ class Engine extends EventEmitter {
       if (fan.lastWritten != null && Math.abs(targetRpm - fan.lastWritten) < 1) continue;
 
       if (!(await this.holdFan(fan))) {
-        await this.returnToAuto(fan, 'the chip would not let the app take the fan');
-        continue;
+        const reason = 'Smart Auto could not take fan control; staying in read-only monitoring mode';
+        await this.returnToAuto(fan, reason);
+        this.capabilityTier = 'monitoring-only';
+        this.capabilityReasons = [reason];
+        this.mode = 'monitor';
+        this.notice = reason;
+        return;
       }
       try {
         const hex = await this.encodeTargetForFan(fan, targetRpm);
