@@ -5,6 +5,7 @@ Windows. Plain HTML, CSS and JavaScript in Electron: no React, no bundler, no
 build step and no package that has to be compiled.
 
 The app carries no Apple, Macs Fan Control or Crystal Idea name, code or logo.
+The app adapts to the number of fans and sensors your Mac reports.
 
 ## Requirements
 
