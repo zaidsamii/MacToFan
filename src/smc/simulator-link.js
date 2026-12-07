@@ -45,18 +45,36 @@ class SimulatorLink {
       allReads: false, // every read fails (chip gone)
       write: false, // every write fails
     };
-    this.fans = FAN_PROFILE.map((profile, index) => ({
+    const fanProfiles = Array.isArray(options.fans) ? options.fans : FAN_PROFILE;
+    this.fans = fanProfiles.map((profile, index) => ({
       index,
       min: profile.min,
       max: profile.max,
-      actual: profile.min,
-      target: profile.max,
+      actual: Number.isFinite(profile.actual) ? profile.actual : profile.min,
+      target: Number.isFinite(profile.target) ? profile.target : profile.max,
       auto: true,
       constant: null,
     }));
-    this.sensors = { ...SENSOR_BASE };
+    this.baseSensors = options.sensors ? { ...options.sensors } : { ...SENSOR_BASE };
+    this.sensors = { ...this.baseSensors };
     this.overrides = {};
     this.forceMask = 0;
+  }
+
+  async enumerate() {
+    const keys = [{ key: 'FS! ', type: 'ui16', size: 2 }];
+    for (const fan of this.fans) {
+      keys.push(
+        { key: `F${fan.index}Ac`, type: 'fpe2', size: 2 },
+        { key: `F${fan.index}Mn`, type: 'fpe2', size: 2 },
+        { key: `F${fan.index}Mx`, type: 'fpe2', size: 2 },
+        { key: `F${fan.index}Tg`, type: 'fpe2', size: 2 }
+      );
+    }
+    for (const key of Object.keys(this.baseSensors)) {
+      keys.push({ key, type: 'sp78', size: 2 });
+    }
+    return { count: keys.length, keys };
   }
 
   async start() {
@@ -98,7 +116,7 @@ class SimulatorLink {
 
     const drift = Math.sin(this.tick / 6) * 1.5;
     for (const key of Object.keys(this.sensors)) {
-      const base = SENSOR_BASE[key];
+      const base = this.baseSensors[key];
       this.sensors[key] = base + drift + (key.startsWith('TC') ? Math.sin(this.tick / 3) * 1.2 : 0);
     }
     for (const [key, value] of Object.entries(this.overrides)) {
@@ -164,6 +182,12 @@ class SimulatorLink {
         values[key] = value == null
           ? { ok: false, error: 'no such fan' }
           : { ok: true, hex: encodeFan(value) };
+        continue;
+      }
+      if (key === 'FNum') {
+        const bytes = Buffer.alloc(1);
+        bytes.writeUInt8(this.fans.length & 0xff, 0);
+        values[key] = { ok: true, hex: bytes.toString('hex') };
         continue;
       }
       if (key === 'FS! ') {

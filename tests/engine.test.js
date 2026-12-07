@@ -13,8 +13,8 @@ test('Engine discovers simulator fans and sensors on start', async () => {
     assert.equal(snap.ready, true);
     assert.equal(snap.mode, 'simulator');
     assert.equal(snap.fans.length, 2);
-    assert.equal(snap.fans[0].name, 'Left side');
-    assert.equal(snap.fans[1].name, 'Right side');
+    assert.equal(snap.fans[0].name, 'Fan 1');
+    assert.equal(snap.fans[1].name, 'Fan 2');
     assert.ok(snap.sensors.some((s) => s.key === 'cpu-average'));
   } finally {
     await engine.shutdown();

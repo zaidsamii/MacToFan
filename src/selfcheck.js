@@ -281,7 +281,7 @@ async function runSelfCheck({ app, window, loaded, engine, shutdown }) {
       }))()`);
       return state.fanRows === 2 && state.sensorRows > 0 ? state : null;
     }, 10000);
-    assert(dom.names.join(',') === 'Left side,Right side', `fan names are ${dom.names.join(',')}`);
+    assert(dom.names.join(',') === 'Fan 1,Fan 2', `fan names are ${dom.names.join(',')}`);
     assert(dom.autoButtons === 2, `found ${dom.autoButtons} Auto buttons`);
     for (const [position, row] of dom.rpm.entries()) {
       assert(
@@ -296,6 +296,68 @@ async function runSelfCheck({ app, window, loaded, engine, shutdown }) {
       );
     }
     return { names: dom.names, rpm: dom.rpm, sensors: dom.sensorRows };
+  });
+
+  await step('renderer adapts DOM rows and layout for 0, 1, 2, 3, and 4 fans and 6 to 60 sensors', async () => {
+    const result = await window.webContents.executeJavaScript(`(() => {
+      const saved = lastSnapshot;
+      const cases = [
+        { fans: 0, sensors: 8 },
+        { fans: 1, sensors: 6 },
+        { fans: 2, sensors: 11 },
+        { fans: 3, sensors: 30 },
+        { fans: 4, sensors: 60 },
+      ];
+      const out = [];
+      for (const c of cases) {
+        const fans = Array.from({ length: c.fans }, (_, i) => ({
+          index: i,
+          name: 'Fan ' + (i + 1),
+          min: 2000,
+          max: 6000,
+          actual: 2400,
+          target: 2400,
+          writable: true,
+          control: { mode: 'auto', rpm: null, sensor: null, start: null, maxTemp: null },
+        }));
+        const sensors = Array.from({ length: c.sensors }, (_, i) => ({
+          key: 'T' + i,
+          name: i === 0 ? 'CPU Proximity' : 'T' + i,
+          value: 40 + (i % 20),
+        }));
+        render({ mode: 'simulator', ready: true, fans, sensors, notice: null });
+        const fanRows = document.querySelectorAll('#fanRows tr').length;
+        const sensorRows = document.querySelectorAll('#sensorRows tr').length;
+        const fanGridHidden = document.querySelector('.fan-grid').hidden;
+        const fanEmptyText = document.getElementById('fanEmpty').textContent;
+        const paneFans = document.querySelector('.pane-fans');
+        const paneSensors = document.querySelector('.pane-sensors');
+        out.push({
+          expected: c,
+          fanRows,
+          sensorRows,
+          fanGridHidden,
+          fanEmptyText,
+          fansOverflowX: paneFans.scrollWidth > paneFans.clientWidth + 2,
+          sensorsOverflowX: paneSensors.scrollWidth > paneSensors.clientWidth + 2,
+        });
+      }
+      render(saved);
+      return out;
+    })()`);
+
+    for (const item of result) {
+      assert(item.fanRows === item.expected.fans, `expected ${item.expected.fans} fan rows, got ${item.fanRows}`);
+      assert(item.sensorRows === item.expected.sensors, `expected ${item.expected.sensors} sensor rows, got ${item.sensorRows}`);
+      if (item.expected.fans === 0) {
+        assert(item.fanGridHidden === true, 'fan table should be hidden when 0 fans');
+        assert(item.fanEmptyText.includes('No controllable fans detected'), `unexpected empty text: ${item.fanEmptyText}`);
+      } else {
+        assert(item.fanGridHidden === false, 'fan table should be visible when fans > 0');
+      }
+      assert(!item.fansOverflowX, `fan pane overflowed horizontally for ${item.expected.fans} fans`);
+      assert(!item.sensorsOverflowX, `sensor pane overflowed horizontally for ${item.expected.sensors} sensors`);
+    }
   });
 
   // 4. The dialog itself ----------------------------------------------------
