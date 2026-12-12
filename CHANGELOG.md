@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-12
+
 ### Added
 - Hardware-agnostic Smart Auto fan control algorithm (`src/smart-auto.js`, `src/smart-auto-config.js`), wired to the **Automatic** preset with Quiet/Balanced/Performance profiles, Advanced overrides, thermal simulator (`npm run smart-auto:sim`), and `docs/SMART_AUTO.md`.
 - Dynamic fan and sensor rendering across 0, 1, 2, 3+ fans and variable sensor counts, with cross-machine preset adaptation and missing-sensor fallback.
